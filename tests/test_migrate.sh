@@ -85,6 +85,11 @@ check "Supervisor files not changed" eval 'cmp "$HERE/data/updater.haos.json" "$
 haos_device; touch "$STUB/install-fails"; run --yes
 check "failed installation: says so, keyring is back" eval '[ $rc != 0 ] && said "still starts Home Assistant OS 18.4" && [ "$(cat "$PP_ROOT/etc/rauc/keyring.pem")" = "home assistant keyring" ]'
 
+haos_device; echo 2 > "$STUB/pull-fails"; run --yes
+check "a download that fails twice is tried again" eval '[ $rc = 0 ] && called "rauc install"'
+haos_device; echo 9 > "$STUB/pull-fails"; run --yes
+check "a download that keeps failing stops it" eval '[ $rc != 0 ] && said "download" && never "rauc install" && never "mount"'
+
 # refuses NAME TEXT: stopped after the download, before anything is installed
 refuses() { run --yes; check "$1" eval "[ $rc != 0 ] && said '$2' && never 'rauc install' && never 'mount'"; }
 haos_device; export PP_CA_SHA256=0000; refuses "wrong CA fingerprint" "wrong CA certificate"

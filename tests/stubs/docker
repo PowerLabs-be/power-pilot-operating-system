@@ -17,7 +17,11 @@ case "$1 $2" in
         case "$*" in *Architecture*) n=4 ;; *) n=3 ;; esac
         find local "$last" | cut -d ' ' -f "$n" ;;
     "manifest inspect") find registry "$last" > /dev/null ;;
-    "pull "*) find registry "$last" >> "$STUB/local" ;;
+    "pull "*)
+        # "pull-fails" holds how many tries still have to fail
+        left=$(cat "$STUB/pull-fails" 2> /dev/null || echo 0)
+        [ "$left" = 0 ] || { echo $((left - 1)) > "$STUB/pull-fails"; exit 1; }
+        find registry "$last" >> "$STUB/local" ;;
     "tag "*)
         line=$(find local "$2") || exit 1
         grep -v "^${3%:*} ${3##*:} " "$STUB/local" > "$STUB/local.new"

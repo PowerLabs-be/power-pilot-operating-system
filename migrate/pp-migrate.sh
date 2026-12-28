@@ -75,6 +75,15 @@ published() {
     docker manifest inspect ${MANIFEST_OPTIONS} "$1" > /dev/null 2>&1
 }
 
+# Three tries, a registry sometimes lets a request time out
+pull() {
+    docker pull --quiet "$1" > /dev/null && return 0
+    sleep 10
+    docker pull --quiet "$1" > /dev/null && return 0
+    sleep 30
+    docker pull --quiet "$1" > /dev/null
+}
+
 # ---- Checks ------------------------------------------------------------------
 [ "$(id -u)" = 0 ] || die "run this as root"
 [ -r "${ROOT}/etc/os-release" ] || die "no /etc/os-release"
@@ -211,7 +220,7 @@ grep -qx "RAUC_MF_VERSION='${NEW_VERSION}'" "${WORK}/info" || die "the update ha
 # With both images here the first start needs little time and no luck
 for ref in "${core_image}:${core}" "${supervisor_ref}"; do
     echo "Downloading ${ref}"
-    docker pull --quiet "$ref" > /dev/null || die "${ref} can't be downloaded, nothing was changed"
+    pull "$ref" || die "${ref} can't be downloaded, nothing was changed"
     # The Supervisor believes the label, not the tag
     label=$(docker image inspect --format '{{index .Config.Labels "io.hass.version"}}' "$ref")
     [ "$label" = "${ref##*:}" ] || die "${ref} says it is version '${label}', nothing was changed"

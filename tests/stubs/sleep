@@ -1,0 +1,3 @@
+#!/bin/sh
+# Tests do not wait
+echo "sleep $*" >> "$STUB/log"
