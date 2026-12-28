@@ -12,5 +12,5 @@ else
 fi
 echo "ok - shellcheck"
 docker run --rm -v "${PWD}:/repo:ro" -e TEST_SH=/bin/ash alpine:3.23 \
-    sh -euc 'apk add --quiet --no-cache jq > /dev/null; sh /repo/tests/test_adopt.sh; sh /repo/tests/test_migrate.sh'
+    sh -euc 'apk add --quiet --no-cache bash jq > /dev/null; for t in adopt migrate version_file; do sh /repo/tests/test_$t.sh; done'
 tests/test_pki.sh

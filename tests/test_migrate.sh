@@ -54,6 +54,7 @@ haos_device; version_file 'del(.hassos.ova)'; stops "version file without this b
 haos_device; version_file '.supervisor = "2026.12.4"'; stops "version file with an old Supervisor" "2026.12.5.dev1601 or newer is needed"
 haos_device; version_file 'del(.supervisor)'; stops "version file without Supervisor" "2026.12.5.dev1601 or newer is needed"
 haos_device; grep -v dev1601 "$STUB/registry" > "$TMP/r"; mv "$TMP/r" "$STUB/registry"; stops "Supervisor not downloadable" "download"
+haos_device; our_supervisor; grep -v 2026.12.5.1 "$STUB/registry" > "$TMP/r"; mv "$TMP/r" "$STUB/registry"; stops "our own Supervisor not published" "$OUR_SUP:2026.12.5.1"
 haos_device; version_file '.channel = "beta"'; stops "version file of another channel" "not for the stable channel"
 haos_device; echo "<html>" > "$STUB/www/stable.json"; stops "version file is no JSON" "damaged"
 haos_device; rm "$STUB/www/stable.json"; stops "no version file" "no answer from"
@@ -82,6 +83,8 @@ check "the keyring of the running system is back" eval '[ "$(cat "$PP_ROOT/etc/r
 check "cleans up" eval '[ ! -e "$PP_ROOT/mnt/data/power-pilot-migration" ] && [ ! -e "$PP_ROOT/run/power-pilot-rauc" ]'
 check "the Supervisor in use is not replaced" eval 'grep -q "^$SUP latest 2026.12.4 " "$STUB/local"'
 check "Supervisor files not changed" eval 'cmp "$HERE/data/updater.haos.json" "$DATA/updater.json" && cmp "$HERE/data/homeassistant.json" "$DATA/homeassistant.json"'
+haos_device; our_supervisor; run --yes
+check "our own Supervisor: downloaded, the one in use is not replaced" eval '[ $rc = 0 ] && called "pull --quiet $OUR_SUP:2026.12.5.1" && grep -q "^$SUP latest 2026.12.4 " "$STUB/local"'
 haos_device; touch "$STUB/install-fails"; run --yes
 check "failed installation: says so, keyring is back" eval '[ $rc != 0 ] && said "still starts Home Assistant OS 18.4" && [ "$(cat "$PP_ROOT/etc/rauc/keyring.pem")" = "home assistant keyring" ]'
 

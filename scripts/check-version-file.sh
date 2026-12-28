@@ -18,7 +18,10 @@ exists() { docker manifest inspect "$1" > /dev/null 2>&1 || problem "image $1 ca
 [ "$(field .channel)" = stable ] || problem "no version file for the stable channel"
 supervisor=$(field .supervisor)
 vercmp "${supervisor}" ge "${MIN_SUPERVISOR:?}" || problem "Supervisor '${supervisor}' is older than ${MIN_SUPERVISOR}"
-[[ "$(field .images.supervisor)" == "ghcr.io/home-assistant/{arch}-hassio-supervisor" ]] || problem "the Supervisor image must be the official one"
+case "$(field .images.supervisor)" in
+    "ghcr.io/home-assistant/{arch}-hassio-supervisor" | "ghcr.io/powerlabs-be/{arch}-power-pilot-supervisor") ;;
+    *) problem "the Supervisor image must be the official one or ours, not '$(field .images.supervisor)'" ;;
+esac
 
 for board in "$@"; do
     machine=$(jq -r --arg b "${board}" '.[] | select(.id == $b) | .machine' "${repo}/boards.json")

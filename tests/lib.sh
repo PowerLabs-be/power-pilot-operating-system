@@ -7,6 +7,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export PATH="$HERE/stubs:$PATH"
 SUP=ghcr.io/home-assistant/amd64-hassio-supervisor
+OUR_SUP=ghcr.io/powerlabs-be/amd64-power-pilot-supervisor
 n=0 failed=0
 
 ok() { n=$((n + 1)); echo "ok $n - $1"; }
@@ -34,6 +35,7 @@ device() {
     cat > "$STUB/registry" << EOF
 $SUP 2026.12.4 2026.12.4 amd64
 $SUP 2026.12.5.dev1601 2026.12.5.dev1601 amd64
+$OUR_SUP 2026.12.5.1 2026.12.5.1 amd64
 ghcr.io/powerlabs-be/qemux86-64-power-pilot-core 2026.12.3 2026.12.3 amd64
 EOF
     echo 20000000 > "$STUB/free-kb"
@@ -57,3 +59,8 @@ EOF
 }
 # edit FILE jq-program
 edit() { jq "$2" "$1" > "$1.new" && mv "$1.new" "$1"; }
+# The version file names the Supervisor we build ourselves
+our_supervisor() {
+    edit "$STUB/www/stable.json" '.supervisor = "2026.12.5.1"
+        | .images.supervisor = "ghcr.io/powerlabs-be/{arch}-power-pilot-supervisor"'
+}

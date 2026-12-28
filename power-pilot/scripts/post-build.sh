@@ -8,8 +8,6 @@ set -euo pipefail
 . "${BR2_EXTERNAL_HAOS_PATH}/meta"
 . "${2:?board directory missing}/meta"
 
-OFFICIAL_SUPERVISOR="ghcr.io/home-assistant/${SUPERVISOR_ARCH}-hassio-supervisor"
-
 T="${TARGET_DIR:?}"
 OS_RELEASE="${T}/usr/lib/os-release"
 
@@ -54,7 +52,10 @@ cp "${RAUC_KEYRING}" "${T}/etc/rauc/keyring.pem"
     [ "${VARIANT_ID}" = "${BOARD_ID}" ] || fail "VARIANT_ID is '${VARIANT_ID}'"
     [ -n "${SUPERVISOR_VERSION_URL:-}" ] || fail "SUPERVISOR_VERSION_URL is missing, the device would follow Home Assistant"
     [ "${SUPERVISOR_VERSION_URL}" = "$(setting BR2_PACKAGE_HASSIO_VERSION_URL)" ] || fail "SUPERVISOR_VERSION_URL is '${SUPERVISOR_VERSION_URL}'"
-    [ "${SUPERVISOR_IMAGE}" = "${OFFICIAL_SUPERVISOR}" ] || fail "SUPERVISOR_IMAGE is '${SUPERVISOR_IMAGE}', it must be the official one"
+    case "${SUPERVISOR_IMAGE}" in
+        "ghcr.io/home-assistant/${SUPERVISOR_ARCH}-hassio-supervisor" | "ghcr.io/powerlabs-be/${SUPERVISOR_ARCH}-power-pilot-supervisor") ;;
+        *) fail "SUPERVISOR_IMAGE is '${SUPERVISOR_IMAGE}', it must be the official one or ours" ;;
+    esac
 )
 grep -qx "compatible=haos-${BOARD_ID}" "${T}/etc/rauc/system.conf" || fail "RAUC compatible is not haos-${BOARD_ID}"
 [ "$(grep -c 'BEGIN CERTIFICATE' "${T}/etc/rauc/keyring.pem")" = 1 ] || fail "the keyring must hold exactly one CA"
