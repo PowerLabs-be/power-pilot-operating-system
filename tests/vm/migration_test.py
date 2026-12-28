@@ -401,6 +401,30 @@ def core_runs(guest):
     return "true" in guest.run("docker inspect -f '{{.State.Running}}' homeassistant", ok=False)
 
 
+def check_retry(guest):
+    """A Supervisor that does not start is tried again after systemd gave up."""
+    script = "/usr/sbin/haos-supervisor"
+    settings = "/run/systemd/system/power-pilot-retry.service.d"
+    guest.write(f"mkdir -p {settings} && cat > {settings}/test.conf", "[Service]\nEnvironment=WAIT=60")
+    guest.run(
+        f"systemctl daemon-reload && mount -o bind /bin/false {script} && docker stop hassio_supervisor",
+        timeout=500,
+    )
+
+    def state(unit):
+        return guest.run(f"systemctl is-active {unit}", ok=False).strip()
+
+    # The five starts take less than the 60 seconds, that count from the first one
+    wait_for("end of the starts", lambda: state("haos-supervisor") == "failed", 120, 1)
+    check("Core runs without the Supervisor", core_runs(guest))
+    guest.run(f"umount {script}")
+    check("nothing starts the Supervisor yet", state("haos-supervisor") == "failed")
+    wait_for("next try", lambda: state("haos-supervisor") == "active", 120, 1)
+    guest.run(f"rm -r {settings} && systemctl daemon-reload")
+    guest.wait_ready()
+    check("a Supervisor that did not start is tried again", True)
+
+
 def login_files(guest):
     """Return the files of the login, that stay for a way back."""
     return guest.run(f"cd {CONFIG} && sha256sum {LOGIN_FILES}")
@@ -591,6 +615,7 @@ def main():
         is_power_pilot(first=False)
         lines = adopt_log()
         check("second start: nothing left to adopt", not lines, lines)
+        check_retry(guest)
         if args.cloud_login:
             check_cloud_login(guest, core, login)
             # Going back, the official Core would try to log in with them

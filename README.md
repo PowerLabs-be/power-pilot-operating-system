@@ -108,7 +108,7 @@ It changes nothing until all of them fit. A patch in `power-pilot/patches/` that
 | `power-pilot/power-pilot.config` | Buildroot settings: version file, texts, overlay, extra programs |
 | `power-pilot/kernel.config`, `power-pilot/patches/` | our options and patches for the kernel and programs |
 | `fixes/`, `fixes.sh` | our changes to the source of Home Assistant OS |
-| `power-pilot/rootfs-overlay/` | files added to the system, with the service `power-pilot-adopt` |
+| `power-pilot/rootfs-overlay/` | files added to the system, with the services `power-pilot-adopt` and `power-pilot-retry` |
 | `power-pilot/scripts/` | last changes to the system, and checks that stop a wrong build |
 | `power-pilot/pki/keyring.pem` | our root certificate, the only one a device trusts. Made once, see [pki/README.md](pki/README.md) |
 | `migrate/pp-migrate.sh` | the migration, published with each release |
@@ -126,6 +126,10 @@ It changes nothing until all of them fit. A patch in `power-pilot/patches/` that
 It runs before the Supervisor on every start and looks at what is on the device. It makes sure that the newest Supervisor there is the one that starts, whether it has the official name or ours. On the data of a Home Assistant OS it replaces a Supervisor of 2026.12.4 or older (those ignore our version file), and puts the names of our images in `updater.json`. The Supervisor then switches Core to our image, at the same version. A Core image that the user chose by hand is not touched. On every later start it finds nothing to do and does not use the network.
 
 If it can't get a newer Supervisor, the device starts with the old one, still as Home Assistant, and the next start tries again. The failed service is shown under Repairs.
+
+### When the Supervisor does not start
+
+Home Assistant OS tries five times, about a minute in all, and then waits for somebody to restart the device. Ours tries again every six hours, with the service `power-pilot-retry`. So when we take back a bad Supervisor, devices repair themselves. Core keeps running in the meantime.
 
 ## Build on your own computer
 

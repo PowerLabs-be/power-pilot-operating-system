@@ -1,0 +1,10 @@
+[Unit]
+Description=Try the Supervisor again, some hours after systemd gave up
+
+[Service]
+Type=oneshot
+# Not sooner: five starts can download the image five times, 600 MB together
+Environment=WAIT=21600
+ExecStart=/bin/sleep $WAIT
+ExecStart=/usr/bin/systemctl reset-failed haos-supervisor.service
+ExecStart=/usr/bin/systemctl start --no-block haos-supervisor.service
