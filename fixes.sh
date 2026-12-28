@@ -110,12 +110,14 @@ nothing_unsaved() {
 
 # Is every file that a fix changes now exactly what it was when it was saved? When
 # not, git may have put it in the wrong place: it looks at a few lines around a
-# change, and Home Assistant repeats a lot of code.
+# change, and Home Assistant repeats a lot of code. A patch from GitHub has only the
+# first part of each id. One without any id says nothing about the result.
 exact() { # <fix>
   local files
   files="$(in_work ls-files --stage)"
-  sed -n 's/^index [0-9a-f]*\.\.\([0-9a-f]\{40\}\).*/\1/p' "$1" | while IFS= read -r id; do
-    [[ "$id" =~ ^0+$ ]] || grep -q " $id " <<<"$files" || exit 1
+  grep -q '^index ' "$1" || ! grep -q '^@@ ' "$1" || return 1
+  sed -n 's/^index [0-9a-f]*\.\.\([0-9a-f]*\).*/\1/p' "$1" | while IFS= read -r id; do
+    [[ "$id" =~ ^0+$ ]] || grep -q "^[0-7]* $id" <<<"$files" || exit 1
   done
 }
 
@@ -140,7 +142,7 @@ open() {
 backport() { # <commit, or its address on GitHub>
   local id="${1%%[?#]*}"
   id="${id##*/}"
-  local where="On the page of the pull request, click the id in 'merged commit ... into dev' and copy the address"
+  local where="On the page of the pull request, click the id after 'merged commit' and copy the address"
   [[ "$id" =~ ^[0-9a-f]{40}$ ]] || fail "this is not the address or the full id (40 characters) of a commit. $where"
   # Somebody can have removed a fix, or raised the version, since work/ was made
   if is_open && fixes_unchanged && [[ "$(base)" == "$PINNED" || "$(saved 2)" == "$PINNED" ]]; then
