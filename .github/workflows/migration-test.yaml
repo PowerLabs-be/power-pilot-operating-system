@@ -1,0 +1,95 @@
+# Moves a real Home Assistant OS to Power Pilot OS in a virtual machine (KVM) and
+# back. Runs in every build, and every week with the last release, because Home
+# Assistant changes too.
+name: Migration test
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Version of the ova bundle, made earlier in the same run"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release to test (empty: the last one)"
+        type: string
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  migrate:
+    name: From Home Assistant OS ${{ matrix.from }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest version pp-migrate.sh accepts, and what people run today
+        from: ["18.3", latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install QEMU and allow KVM
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          sudo chmod 666 /dev/kvm
+
+      - name: Get the bundle of this run
+        if: inputs.version != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-ova
+          path: image
+
+      - name: Get the bundle of a release
+        if: inputs.version == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          [ -n "$RELEASE" ] || RELEASE=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --dir image \
+            --pattern 'haos_ova-*.raucb' --pattern power-pilot-os-ca.pem
+          mv image/power-pilot-os-ca.pem image/build-ca-ova.pem
+
+      - name: Get Home Assistant OS and our version file
+        env:
+          FROM: ${{ matrix.from }}
+        run: |
+          [ "$FROM" != latest ] || FROM=$(curl -fsSL https://version.home-assistant.io/stable.json | jq -er .hassos.ova)
+          curl -fsSL --retry 3 "https://github.com/home-assistant/operating-system/releases/download/$FROM/haos_ova-$FROM.qcow2.xz" | xz -d > haos.qcow2
+
+          bundle=$(echo image/haos_ova-*.raucb)
+          version=${bundle#image/haos_ova-}
+          version=${version%.raucb}
+          echo "BUNDLE=$bundle" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          # Our version file does not know a version that is not released yet
+          url=$(sed -n 's/^BR2_PACKAGE_HASSIO_VERSION_URL="\(.*\)"$/\1/p' power-pilot/power-pilot.config)
+          curl -fsSL "${url/\{channel\}/stable}" | jq --arg v "$version" '.hassos.ova = $v' > stable.json
+
+      - name: Migrate, restart, go back, go forward
+        run: |
+          python3 -u tests/vm/migration_test.py --image haos.qcow2 --bundle "$BUNDLE" --ca image/build-ca-ova.pem \
+            --version-file stable.json --version "$VERSION" --work "$RUNNER_TEMP/vm"
+
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.from }}
+          path: |
+            ${{ runner.temp }}/vm/*.log
+          retention-days: 7

@@ -1,0 +1,334 @@
+# Builds Power Pilot OS: Home Assistant OS at the version in upstream.env, plus
+# the power-pilot directory.
+#
+#   push to power-pilot, pull request   checks, the ova board, a migration in a
+#                                       virtual machine. Nothing is published.
+#   tag, or "Run workflow" on the       the same for every board, and if all of
+#   default branch with "release"       that passed: sign and publish a release.
+#
+# Every bundle is built with a throwaway key that never leaves its job. The real
+# key is only in the last job, in the environment "release".
+name: Build
+
+on:
+  push:
+    branches: [power-pilot]
+    tags: ["[0-9]*"]
+    paths-ignore: ["**.md", LICENSE, NOTICE]
+  pull_request:
+    branches: [power-pilot]
+    paths-ignore: ["**.md", LICENSE, NOTICE]
+  workflow_dispatch:
+    inputs:
+      boards:
+        description: "Boards to build, separated by commas (ova is always built)"
+        type: string
+        default: ova
+      release:
+        description: "Build every board and publish a release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      boards: ${{ steps.plan.outputs.boards }}
+      suffix: ${{ steps.plan.outputs.suffix }}
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Decide what to build
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BOARDS: ${{ inputs.boards }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          release=false
+          if [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/power-pilot \
+              || { echo "::error::Tag $REF_NAME is not on the branch power-pilot"; exit 1; }
+            release=true
+          elif [ "$EVENT" = workflow_dispatch ] && [ "$RELEASE" = true ]; then
+            [ "$REF_TYPE/$REF_NAME" = "branch/$DEFAULT_BRANCH" ] \
+              || { echo "::error::A release is only possible from $DEFAULT_BRANCH"; exit 1; }
+            release=true
+          fi
+
+          if [ "$release" = true ]; then
+            boards=$(jq -c . boards.json)
+            suffix=""
+          else
+            boards=$(jq -c --arg wanted "ova,$BOARDS" '($wanted | split(",") | map(gsub("\\s"; ""))) as $w | map(select(.id | IN($w[])))' boards.json)
+            suffix="dev$(date +%s)"
+          fi
+          {
+            echo "release=$release"
+            echo "boards=$boards"
+            echo "suffix=$suffix"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Test the scripts
+        run: tests/run.sh
+
+      - name: Get the pinned Home Assistant OS
+        id: source
+        env:
+          SUFFIX: ${{ steps.plan.outputs.suffix }}
+        run: |
+          version=$(scripts/prepare-upstream.sh os "$SUFFIX" | tail -n 1)
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Check the release
+        if: steps.plan.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "$VERSION" ]; then
+            echo "::error::Tag $REF_NAME, but upstream.env makes version $VERSION"; exit 1
+          fi
+          if [ "$REF_TYPE" = branch ] && git rev-parse --quiet --verify "refs/tags/$VERSION" > /dev/null; then
+            echo "::error::$VERSION exists already. Set RESPIN in upstream.env."; exit 1
+          fi
+          keyring=power-pilot/pki/keyring.pem
+          [ -f "$keyring" ] || { echo "::error::$keyring is missing, see pki/README.md"; exit 1; }
+          openssl x509 -in "$keyring" -noout -checkend $((760 * 86400)) \
+            || { echo "::error::The root certificate ends within 760 days"; exit 1; }
+
+      - name: Check the settings of every board
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libncurses-dev
+          tests/test_config.sh os
+
+      - name: Check the version file and its images
+        env:
+          BOARDS: ${{ steps.plan.outputs.boards }}
+        run: |
+          mapfile -t boards < <(jq -r '.[].id' <<< "$BOARDS")
+          scripts/check-version-file.sh "${boards[@]}"
+
+  build:
+    name: Build ${{ matrix.board.id }}
+    needs: check
+    # Same runner as upstream: the build needs its large second disk on /mnt
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: ${{ needs.check.outputs.release == 'true' }}
+      matrix:
+        board: ${{ fromJson(needs.check.outputs.boards) }}
+    env:
+      BOARD: ${{ matrix.board.id }}
+      VERSION: ${{ needs.check.outputs.version }}
+      PP_CACHE: /mnt/cache
+      PP_OUTPUT: /mnt/output
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the pinned Home Assistant OS
+        env:
+          SUFFIX: ${{ needs.check.outputs.suffix }}
+        run: scripts/prepare-upstream.sh os "$SUFFIX"
+
+      - name: Make a throwaway signing key
+        env:
+          RELEASE: ${{ needs.check.outputs.release }}
+        run: |
+          echo "PP_SIGNING=$RUNNER_TEMP/signing" >> "$GITHUB_ENV"
+          options=()
+          [ "$RELEASE" != true ] || options=(--release)
+          scripts/prepare-signing.sh "$RUNNER_TEMP/signing" "${options[@]}"
+
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /opt/hostedtoolcache/CodeQL
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$PP_CACHE" "$PP_OUTPUT"
+          df -h / /mnt
+
+      - name: Get the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /mnt/cache/cc
+          key: cc-${{ matrix.board.id }}-
+
+      - name: Make the build container
+        run: docker build -t pp-haos-builder os
+
+      - name: Configure
+        env:
+          DEFCONFIG: ${{ matrix.board.defconfig }}
+        run: |
+          scripts/builder.sh os make "${DEFCONFIG}_defconfig"
+          scripts/builder.sh os /pp/scripts/configure.sh
+
+      - name: Build
+        run: scripts/builder.sh os make
+
+      # With the tools that Buildroot just made
+      - name: Look inside the finished bundle
+        run: |
+          # shellcheck disable=SC2016
+          scripts/builder.sh os bash -euc 'PATH="/build/output/host/bin:/build/output/host/sbin:$PATH" /pp/scripts/check-bundle.sh "$@"' -- \
+            "output/images/haos_$BOARD-$VERSION.raucb" /signing/ca.pem /signing/keyring.pem "$BOARD" "$VERSION"
+
+      - name: Collect the files
+        run: |
+          mkdir image
+          for type in raucb img.xz ova qcow2.xz vdi.zip vhdx.zip vmdk.zip; do
+            file="$PP_OUTPUT/images/haos_$BOARD-$VERSION.$type"
+            [ ! -f "$file" ] || mv "$file" image/
+          done
+          # Public, to check and replace the throwaway signature. The key stays here.
+          cp "$PP_SIGNING/ca.pem" "image/build-ca-$BOARD.pem"
+          ls -l image
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.board.id }}
+          path: image/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Keep only cache files of this build
+        if: github.ref == 'refs/heads/power-pilot'
+        run: find /mnt/cache/cc -type f -not -anewer /mnt/output/Makefile -delete
+
+      - name: Save the compiler cache
+        if: github.ref == 'refs/heads/power-pilot'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /mnt/cache/cc
+          key: cc-${{ matrix.board.id }}-${{ github.run_id }}
+
+  migration:
+    name: Migration
+    needs: [check, build]
+    uses: ./.github/workflows/migration-test.yaml
+    with:
+      version: ${{ needs.check.outputs.version }}
+
+  release:
+    name: Sign and publish
+    needs: [check, build, migration]
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write # make the release
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      BOARDS: ${{ needs.check.outputs.boards }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends rauc erofs-utils squashfs-tools
+
+      # First, so nobody waits for a release that can't be signed
+      - name: Get the signing key and check it against our own root
+        env:
+          RAUC_CERTIFICATE: ${{ secrets.RAUC_CERTIFICATE }}
+          RAUC_PRIVATE_KEY: ${{ secrets.RAUC_PRIVATE_KEY }}
+        run: |
+          if [ -z "$RAUC_CERTIFICATE" ] || [ -z "$RAUC_PRIVATE_KEY" ]; then
+            echo "::error::RAUC_CERTIFICATE or RAUC_PRIVATE_KEY is missing in the environment 'release', see pki/README.md"
+            exit 1
+          fi
+          umask 077
+          mkdir "$RUNNER_TEMP/release-key"
+          printf '%s\n' "$RAUC_CERTIFICATE" > "$RUNNER_TEMP/release-key/cert.pem"
+          printf '%s\n' "$RAUC_PRIVATE_KEY" > "$RUNNER_TEMP/release-key/key.pem"
+          pki/create-pki.sh check "$RUNNER_TEMP/release-key/cert.pem" "$RUNNER_TEMP/release-key/key.pem" power-pilot/pki/keyring.pem
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: built
+          merge-multiple: true
+
+      - name: Sign
+        run: |
+          mkdir release
+          export RELEASE_CERT="$RUNNER_TEMP/release-key/cert.pem" RELEASE_KEY="$RUNNER_TEMP/release-key/key.pem"
+          for board in $(jq -r '.[].id' <<< "$BOARDS"); do
+            bundle="haos_$board-$VERSION.raucb"
+            scripts/sign-bundle.sh "built/$bundle" "built/build-ca-$board.pem" "release/$bundle"
+            rm "built/$bundle"
+          done
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/release-key"
+
+      - name: Look inside the signed bundles
+        run: |
+          for board in $(jq -r '.[].id' <<< "$BOARDS"); do
+            scripts/check-bundle.sh "release/haos_$board-$VERSION.raucb" \
+              power-pilot/pki/keyring.pem power-pilot/pki/keyring.pem "$board" "$VERSION"
+          done
+
+      - name: Collect the other files
+        run: |
+          # The name of the bundles is fixed (the Supervisor asks for haos_*), people see the others
+          for file in built/haos_*; do
+            name=$(basename "$file")
+            mv "$file" "release/power-pilot-os_${name#haos_}"
+          done
+          cp power-pilot/pki/keyring.pem release/power-pilot-os-ca.pem
+          fingerprint=$(openssl x509 -in power-pilot/pki/keyring.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | tr 'A-F' 'a-f')
+          sed -e "s/@VERSION@/$VERSION/" -e "s/@CA_SHA256@/$fingerprint/" migrate/pp-migrate.sh > release/pp-migrate.sh
+          grep -q "$fingerprint" release/pp-migrate.sh
+          (cd release && sha256sum -- * > SHA256SUMS)
+          . ./upstream.env
+          cat > notes.md << EOF
+          Based on [Home Assistant OS $UPSTREAM_TAG](https://github.com/$UPSTREAM_REPO/releases/tag/$UPSTREAM_TAG).
+
+          Coming from Home Assistant OS? Read [how to migrate](https://github.com/$GITHUB_REPOSITORY/blob/power-pilot/docs/MIGRATE.md) and use \`pp-migrate.sh\` below.
+
+          Fingerprint of the update certificate (SHA-256): \`$fingerprint\`
+          EOF
+          ls -l release
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          options=()
+          [[ "$VERSION" != *rc* ]] || options+=(--prerelease)
+          # Draft first: nobody sees a release without its files
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Power Pilot OS $VERSION" --notes-file notes.md --draft "${options[@]}" release/*
+          gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false
