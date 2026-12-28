@@ -284,7 +284,12 @@ jobs:
           mkdir "$RUNNER_TEMP/release-key"
           printf '%s\n' "$RAUC_CERTIFICATE" > "$RUNNER_TEMP/release-key/cert.pem"
           printf '%s\n' "$RAUC_PRIVATE_KEY" > "$RUNNER_TEMP/release-key/key.pem"
-          pki/create-pki.sh check "$RUNNER_TEMP/release-key/cert.pem" "$RUNNER_TEMP/release-key/key.pem" power-pilot/pki/keyring.pem
+          root=power-pilot/pki/keyring.pem days=""
+          # Only in the one update that brings a new root, see pki/README.md. The
+          # lost root can't make a newer certificate, so any age is better than none
+          [ ! -f power-pilot/pki/signing-root.pem ] || root=power-pilot/pki/signing-root.pem days=30
+          echo "SIGNING_ROOT=$root" >> "$GITHUB_ENV"
+          pki/create-pki.sh check "$RUNNER_TEMP/release-key/cert.pem" "$RUNNER_TEMP/release-key/key.pem" "$root" "$days"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -310,7 +315,7 @@ jobs:
         run: |
           for board in $(jq -r '.[].id' <<< "$BOARDS"); do
             scripts/check-bundle.sh "release/haos_$board-$VERSION.raucb" \
-              power-pilot/pki/keyring.pem power-pilot/pki/keyring.pem "$board" "$VERSION"
+              "$SIGNING_ROOT" power-pilot/pki/keyring.pem "$board" "$VERSION"
           done
 
       - name: Collect the other files
@@ -320,8 +325,8 @@ jobs:
             name=$(basename "$file")
             mv "$file" "release/power-pilot-os_${name#haos_}"
           done
-          cp power-pilot/pki/keyring.pem release/power-pilot-os-ca.pem
-          fingerprint=$(openssl x509 -in power-pilot/pki/keyring.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | tr 'A-F' 'a-f')
+          cp "$SIGNING_ROOT" release/power-pilot-os-ca.pem
+          fingerprint=$(openssl x509 -in "$SIGNING_ROOT" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d : | tr 'A-F' 'a-f')
           sed -e "s/@VERSION@/$VERSION/" -e "s/@CA_SHA256@/$fingerprint/" migrate/pp-migrate.sh > release/pp-migrate.sh
           grep -q "$fingerprint" release/pp-migrate.sh
           (cd release && sha256sum -- * > SHA256SUMS)

@@ -4,6 +4,7 @@
 # certificate. Needs rauc 1.8 or newer.
 # Usage: scripts/sign-bundle.sh <in.raucb> <CA of the old signature> <out.raucb>
 #   RELEASE_CERT, RELEASE_KEY: files made by pki/create-pki.sh release
+#   SIGNING_ROOT: the root of that certificate (default power-pilot/pki/keyring.pem)
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -12,7 +13,7 @@ old_ca="${2:?}"
 out="${3:?}"
 cert="${RELEASE_CERT:?}"
 key="${RELEASE_KEY:?}"
-keyring="${KEYRING:-${repo}/power-pilot/pki/keyring.pem}"
+keyring="${SIGNING_ROOT:-${repo}/power-pilot/pki/keyring.pem}"
 
 # The manifest holds the hash of everything in the bundle
 content() { rauc --keyring="$1" info --output-format=shell "$2" 2> /dev/null | grep '^RAUC_MF_HASH='; }
