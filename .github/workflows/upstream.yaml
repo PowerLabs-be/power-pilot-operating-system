@@ -1,0 +1,71 @@
+# Looks every week for a new Home Assistant OS, release candidates included, and
+# tries if our fixes, patches and settings fit on it. Then opens an issue with the
+# result, so there are weeks to solve a problem before the final release. When
+# issues are switched off in the settings of this repository, the run fails
+# instead, and GitHub sends an email about that.
+#
+# GitHub stops this schedule after 60 days without a commit in the repository.
+name: Upstream
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Look for a new release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write # open the issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Try the newest Home Assistant OS
+        id: try
+        run: |
+          tag=$(curl -fsSL --retry 3 https://version.home-assistant.io/beta.json | jq -er .hassos.ova)
+          . ./upstream.env
+          if [ "$tag" = "$UPSTREAM_TAG" ]; then
+            echo "Nothing new, we use $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          try() {
+            scripts/bump-upstream.sh "$tag" && scripts/prepare-upstream.sh os && tests/test_cli.sh os \
+              && PP_SIGNING=$(mktemp -d) scripts/builder.sh os /pp/tests/test_config.sh
+          }
+          result="Our fixes, patches and settings fit on it."
+          try 2>&1 | tee log.txt || result="Something of ours has to change first, see the end of the log."
+          {
+            echo "$result"
+            echo
+            echo '```'
+            tail -n 40 log.txt
+            echo '```'
+            echo "What to do: \"Follow a new Home Assistant OS\" in README.md."
+          } | tee body.md >> "$GITHUB_STEP_SUMMARY"
+          echo "title=Home Assistant OS $tag" >> "$GITHUB_OUTPUT"
+
+      - name: Open an issue
+        if: steps.try.outputs.title != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ steps.try.outputs.title }}
+        run: |
+          if ! existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 200 --json title --jq '.[].title'); then
+            echo "::error::$TITLE is there. Issues are switched off, see the summary for the result."
+            exit 1
+          fi
+          ! grep -Fxq "$TITLE" <<< "$existing" || { echo "There is an issue already"; exit 0; }
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file body.md
