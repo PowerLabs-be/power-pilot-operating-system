@@ -144,8 +144,12 @@ jobs:
   build:
     name: Build ${{ matrix.board.id }}
     needs: check
-    # Same runner as upstream: the build needs its large second disk on /mnt
-    runs-on: ubuntu-22.04
+    # Upstream uses ubuntu-22.04, which GitHub removes on April 17, 2027. The build
+    # itself runs in upstream's container, so all we need is disk space and a Docker
+    # like upstream's. 24.04 has both: the same disk (145 GB, 86 GB free, a build
+    # takes about 40) and Docker 28. It stays until there is a 28.04. The Docker 29
+    # of ubuntu-26.04 keeps every image twice.
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
       fail-fast: ${{ needs.check.outputs.release == 'true' }}
