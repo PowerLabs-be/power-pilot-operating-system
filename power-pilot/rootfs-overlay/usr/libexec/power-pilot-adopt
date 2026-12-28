@@ -1,12 +1,16 @@
 #!/bin/sh
 # shellcheck disable=SC1091
 # ==============================================================================
-# Runs before the Supervisor on every start. On a data partition that comes from
-# Home Assistant OS it does two things, on any other it does nothing:
+# Runs before the Supervisor on every start and does two things, on most starts
+# there is nothing to do:
 #
-#  1. Replace a Supervisor that is too old for Power Pilot.
-#  2. Point the Supervisor's update file to the Power Pilot images. It then
-#     fetches our version file and switches Core to our image, same version.
+#  1. Start the newest Supervisor on the device, and replace one that is too old
+#     for Power Pilot. An image has the official name or ours, whichever the
+#     version file names. When that changes, the newest one can be on the device
+#     under another name than the one this OS starts.
+#  2. On a data partition that comes from Home Assistant OS, point the
+#     Supervisor's update file to the Power Pilot images. It then fetches our
+#     version file and switches Core to our image, same version.
 #
 # Everything is decided from local files. The network is only used when the
 # Supervisor has to be replaced and no usable one is on the device yet.
@@ -48,42 +52,61 @@ channel() {
     case "$c" in beta | dev) echo "$c" ;; *) echo stable ;; esac
 }
 
-# A usable Supervisor that is already on the device (pp-migrate.sh downloads one)
+# The newest usable Supervisor on the device, under any name: "<image id> <version>"
 local_supervisor() {
-    docker images --format '{{.Tag}}' "${SUPERVISOR_IMAGE}" | while read -r tag; do
-        if vercmp "$tag" ge "${MIN_SUPERVISOR}"; then
-            echo "$tag"
-            break
-        fi
-    done
+    docker images --filter label=io.hass.type=supervisor --format '{{.ID}}' | sort -u | {
+        newest_id="" newest=""
+        while read -r id; do
+            v=$(docker image inspect --format '{{index .Config.Labels "io.hass.version"}}' "$id") || continue
+            vercmp "$v" ge "${newest:-${MIN_SUPERVISOR}}" || continue
+            newest_id="$id" newest="$v"
+        done
+        echo "${newest_id} ${newest}"
+    }
 }
 
-# The version our version file names, or else the one this OS was built with
+# The image our version file names, or else the one this OS was built with
 wanted_supervisor() {
     url=$(printf '%s' "${SUPERVISOR_VERSION_URL}" | sed "s/{channel}/$(channel)/g")
-    v=$(curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --max-time 15 "$url" \
-        | jq -er .supervisor) || v=""
-    vercmp "$v" ge "${MIN_SUPERVISOR}" || v=$(jq -er .supervisor "${SEED}")
-    echo "$v"
+    ref=$(curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --max-time 15 "$url" \
+        | jq -er '(.images.supervisor // empty) + ":" + .supervisor') || ref=""
+    vercmp "${ref##*:}" ge "${MIN_SUPERVISOR}" || ref=$(jq -er '.image.supervisor + ":" + .supervisor' "${SEED}")
+    printf '%s' "$ref" | sed "s/{arch}/${SUPERVISOR_ARCH}/g"
+}
+
+# start_with IMAGE VERSION: haos-supervisor sees a new image and recreates the
+# container. The official name is what Home Assistant OS starts after going back.
+start_with() {
+    for name in "${SUPERVISOR_IMAGE}" "ghcr.io/home-assistant/${SUPERVISOR_ARCH}-hassio-supervisor"; do
+        docker tag "$1" "${name}:$2" || return 1
+        docker tag "$1" "${name}:latest" || return 1
+    done
+    log "The Supervisor is now $2${have:+ instead of ${have}}"
 }
 
 # Called with "||", which switches off "set -e", so every step checks itself
 replace_old_supervisor() {
     have=$(docker images --format '{{.ID}}' "${SUPERVISOR_IMAGE}:latest") || return 1
-    # No image at all: haos-supervisor downloads one
-    [ -n "$have" ] || return 0
-    have=$(docker inspect --format '{{index .Config.Labels "io.hass.version"}}' "${SUPERVISOR_IMAGE}:latest") || return 1
-    vercmp "$have" lt "${MIN_SUPERVISOR}" || return 0
-
-    want=$(local_supervisor) || true
-    if [ -z "$want" ]; then
-        want=$(wanted_supervisor) || return 1
-        log "Supervisor ${have} is too old for Power Pilot, downloading ${want}"
-        docker pull --quiet "${SUPERVISOR_IMAGE}:${want}" || return 1
+    if [ -n "$have" ]; then
+        have=$(docker image inspect --format '{{index .Config.Labels "io.hass.version"}}' "${SUPERVISOR_IMAGE}:latest") || return 1
+        # A version nobody can read was put there by hand
+        vercmp "$have" ge 0.0.0 || return 0
     fi
-    # haos-supervisor sees the new image and recreates the container
-    docker tag "${SUPERVISOR_IMAGE}:${want}" "${SUPERVISOR_IMAGE}:latest" || return 1
-    log "Supervisor ${have} replaced by ${want}"
+
+    newest=$(local_supervisor) || return 1
+    if [ "$newest" != " " ]; then
+        # Never an older one: the data can be too new for it
+        vercmp "${have:-0.0.0}" lt "${newest#* }" || return 0
+        start_with "${newest% *}" "${newest#* }"
+        return
+    fi
+    # No image at all: haos-supervisor downloads the one our version file names
+    [ -n "$have" ] || return 0
+
+    want=$(wanted_supervisor) || return 1
+    log "Supervisor ${have} is too old for Power Pilot, downloading ${want}"
+    docker pull --quiet "$want" || return 1
+    start_with "$want" "${want##*:}"
 }
 
 adopt_updater() {

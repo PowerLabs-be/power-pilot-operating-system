@@ -1,18 +1,18 @@
 #!/bin/sh
 # Docker with a text file per side: $STUB/local and $STUB/registry hold lines
-# "image tag label architecture". Every call is logged.
+# "image tag label architecture". An image has the id "id-<label>". Every call is
+# logged.
 echo "docker $*" >> "$STUB/log"
 [ ! -e "$STUB/docker-down" ] || exit 1
-find() { awk -v ref="$2" '($1 ":" $2) == ref {print; found = 1; exit} END {exit !found}' "$STUB/$1"; }
+find() { awk -v ref="$2" '($1 ":" $2) == ref || ("id-" $3) == ref {print; found = 1; exit} END {exit !found}' "$STUB/$1"; }
 last=""
 eval "last=\${$#}"
 case "$1 $2" in
     "images "*)
-        case "$last" in
-            *:latest) find local "$last" > /dev/null && echo id-of-latest; exit 0 ;;
-            *) awk -v image="$last" '$1 == image {print $2}' "$STUB/local" ;;
+        case "$*" in
+            *"--filter label=io.hass.type=supervisor"*) awk '$1 ~ /-supervisor$/ {print "id-" $3}' "$STUB/local" ;;
+            *) find local "$last" | awk '{print "id-" $3}' ;;
         esac ;;
-    "inspect "*) find local "$last" | cut -d ' ' -f 3 ;;
     "image inspect")
         case "$*" in *Architecture*) n=4 ;; *) n=3 ;; esac
         find local "$last" | cut -d ' ' -f "$n" ;;

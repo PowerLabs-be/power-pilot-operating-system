@@ -6,9 +6,9 @@ Based on Home Assistant Operating System 19.0.rc1 by The Home Assistant Authors
 License 2.0, see LICENSE. The exact version of each build is in upstream.env.
 
 Modified by Power Labs: name and texts, the update source, the certificate that
-updates are checked with, and a service that takes over the data of an existing
-Home Assistant OS. All changes are in the directory power-pilot and in
-scripts/prepare-upstream.sh of this repository.
+updates are checked with, a service that takes over the data of an existing Home
+Assistant OS, and fixes. All changes are in the directories power-pilot and fixes
+and in scripts/prepare-upstream.sh of this repository.
 
 Power Pilot is not affiliated with or endorsed by the Open Home Foundation or
 Nabu Casa. Home Assistant is a trademark of its owner.

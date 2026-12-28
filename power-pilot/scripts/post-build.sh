@@ -8,8 +8,6 @@ set -euo pipefail
 . "${BR2_EXTERNAL_HAOS_PATH}/meta"
 . "${2:?board directory missing}/meta"
 
-OFFICIAL_SUPERVISOR="ghcr.io/home-assistant/${SUPERVISOR_ARCH}-hassio-supervisor"
-
 T="${TARGET_DIR:?}"
 OS_RELEASE="${T}/usr/lib/os-release"
 
@@ -54,7 +52,10 @@ cp "${RAUC_KEYRING}" "${T}/etc/rauc/keyring.pem"
     [ "${VARIANT_ID}" = "${BOARD_ID}" ] || fail "VARIANT_ID is '${VARIANT_ID}'"
     [ -n "${SUPERVISOR_VERSION_URL:-}" ] || fail "SUPERVISOR_VERSION_URL is missing, the device would follow Home Assistant"
     [ "${SUPERVISOR_VERSION_URL}" = "$(setting BR2_PACKAGE_HASSIO_VERSION_URL)" ] || fail "SUPERVISOR_VERSION_URL is '${SUPERVISOR_VERSION_URL}'"
-    [ "${SUPERVISOR_IMAGE}" = "${OFFICIAL_SUPERVISOR}" ] || fail "SUPERVISOR_IMAGE is '${SUPERVISOR_IMAGE}', it must be the official one"
+    case "${SUPERVISOR_IMAGE}" in
+        "ghcr.io/home-assistant/${SUPERVISOR_ARCH}-hassio-supervisor" | "ghcr.io/powerlabs-be/${SUPERVISOR_ARCH}-power-pilot-supervisor") ;;
+        *) fail "SUPERVISOR_IMAGE is '${SUPERVISOR_IMAGE}', it must be the official one or ours" ;;
+    esac
 )
 grep -qx "compatible=haos-${BOARD_ID}" "${T}/etc/rauc/system.conf" || fail "RAUC compatible is not haos-${BOARD_ID}"
 [ "$(grep -c 'BEGIN CERTIFICATE' "${T}/etc/rauc/keyring.pem")" = 1 ] || fail "the keyring must hold exactly one CA"
@@ -71,6 +72,15 @@ vercmp "${supervisor}" ge "${MIN_SUPERVISOR:?}" \
     || fail "our version file names Supervisor ${supervisor}, it must be ${MIN_SUPERVISOR} or newer"
 jq -e '.image.homeassistant | startswith("ghcr.io/home-assistant/") | not' "${T}/usr/lib/power-pilot/seed.json" > /dev/null \
     || fail "our version file names the Home Assistant Core image"
+
+# Upstream's post-build.sh cleans up: usr/lib/modules-load.d, etc/init.d, some firmware
+for overlay in $(setting BR2_ROOTFS_OVERLAY); do
+    [[ "${overlay}" == '$(BR2_EXTERNAL_POWERPILOT_PATH)'/* ]] || continue
+    overlay="${BR2_EXTERNAL_POWERPILOT_PATH}/${overlay#*/}"
+    while IFS= read -r file; do
+        cmp -s "${overlay}/${file}" "${T}/${file}" || fail "${file} of ${overlay} is gone or changed, choose another place for it"
+    done < <(cd "${overlay}" && find . -type f)
+done
 
 grep -qF "Welcome to the Power Pilot command line interface." "${T}/usr/libexec/ha" || fail "the CLI still has the old banner"
 grep -qxF "$(setting BR2_TARGET_GENERIC_ISSUE)" "${T}/etc/issue" || fail "/etc/issue is not ours"

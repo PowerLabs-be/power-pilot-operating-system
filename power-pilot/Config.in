@@ -1,1 +1,4 @@
-# Buildroot needs this file. Power Pilot adds no packages.
+# A program that Buildroot does not have: put its Config.in and .mk in
+# power-pilot/package/<name>/, name its Config.in here, and switch it on in
+# power-pilot.config:
+#   source "$BR2_EXTERNAL_POWERPILOT_PATH/package/<name>/Config.in"
