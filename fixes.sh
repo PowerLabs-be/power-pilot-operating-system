@@ -2,7 +2,8 @@
 # Our own changes to the source of Home Assistant. Each one is a patch in fixes/.
 #
 #   ./fixes.sh open               put the source in work/, with every fix as a commit
-#   ./fixes.sh backport <commit>  add a change that Home Assistant made but did not release yet
+#   ./fixes.sh backport <commit>  add a change that Home Assistant made but did not release yet,
+#                                 by the address of the merged commit on GitHub
 #   ./fixes.sh save               write the commits in work/ back to fixes/
 #   ./fixes.sh check [version]    do the fixes fit on the version we use, or on another one?
 #   ./fixes.sh update <version>   move the fixes in work/ to another version
@@ -14,6 +15,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 root="$PWD"
 work="$root/work"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 
 # UPSTREAM_URL: the source. PINNED: the version we use.
 # PINNED_COMMIT: only when that version has no tag, such as a development build.
@@ -56,20 +59,29 @@ is_open() {
 
 # Write the commits as patches. The same commits always give the same files.
 export_to() { # <folder>
+  mkdir -p "$1"
   in_work format-patch --quiet --zero-commit --no-numbered --no-signature \
     --no-stat --full-index --output-directory "$1" "$(base)..HEAD"
 }
 
-# Stop when work/ has something that is not in fixes/ yet
-nothing_unsaved() {
-  is_open || return 0
-  finished
-  local now
-  now="$(mktemp -d)"
-  export_to "$now"
-  if ! diff -r --exclude=config.sh --exclude=README.md "$now" "$root/fixes" >/dev/null; then
-    fail "work/ and fixes/ are different. To keep what is in work/: ./fixes.sh save. To drop it: delete the folder work/"
-  fi
+# One number for all the patches in a folder
+fingerprint() { # <folder>
+  find "$1" -name '*.patch' | LC_ALL=C sort | while IFS= read -r fix; do cat "$fix"; done |
+    git hash-object --stdin
+}
+
+# Note what work/ was made from: the patches, and the version we use
+remember() {
+  echo "$(fingerprint "$root/fixes") $PINNED" >"$(in_work rev-parse --absolute-git-dir)/fixes-saved"
+}
+
+saved() { # <1: the patches, 2: the version>
+  cut -d' ' -f"$1" "$(in_work rev-parse --absolute-git-dir)/fixes-saved" 2>/dev/null || true
+}
+
+# Did nobody change fixes/ since work/ was made?
+fixes_unchanged() {
+  [[ "$(fingerprint "$root/fixes")" == "$(saved 1)" ]]
 }
 
 # Stop when a commit or a rebase in work/ is not finished
@@ -84,29 +96,66 @@ finished() {
   fi
 }
 
+# Stop when work/ has something that was never saved to fixes/
+nothing_unsaved() {
+  is_open || return 0
+  finished
+  export_to "$tmp/now"
+  local now
+  now="$(fingerprint "$tmp/now")"
+  if [[ "$now" != "$(saved 1)" && "$now" != "$(fingerprint "$root/fixes")" ]]; then
+    fail "work/ has commits that are not in fixes/. To keep them: ./fixes.sh save. To drop them: delete the folder work/"
+  fi
+}
+
+# Is every file that a fix changes now exactly what it was when it was saved? When
+# not, git may have put it in the wrong place: it looks at a few lines around a
+# change, and Home Assistant repeats a lot of code.
+exact() { # <fix>
+  local files
+  files="$(in_work ls-files --stage)"
+  sed -n 's/^index [0-9a-f]*\.\.\([0-9a-f]\{40\}\).*/\1/p' "$1" | while IFS= read -r id; do
+    [[ "$id" =~ ^0+$ ]] || grep -q " $id " <<<"$files" || exit 1
+  done
+}
+
 open() {
   nothing_unsaved
   fetch "$PINNED"
   in_work checkout --quiet -B fixes "refs/tags/$PINNED"
   local fix
   while IFS= read -r fix; do
-    if ! in_work am --quiet --keep-non-patch --3way "$fix"; then
+    if ! in_work am --quiet --keep-non-patch --3way "$fix" || ! exact "$fix"; then
       # Nothing may look open now, because save would drop the other fixes
-      in_work am --abort
+      in_work am --abort 2>/dev/null || true
       in_work checkout --quiet --detach
       in_work branch --quiet -D fixes
-      fail "${fix##*/} does not fit on $PINNED. When it was made for an older version: PINNED=<that version> ./fixes.sh open, then ./fixes.sh update $PINNED"
+      fail "${fix##*/} was not made for $PINNED. Start with the version it was made for: PINNED=<that version> ./fixes.sh open, then ./fixes.sh update $PINNED"
     fi
   done < <(fixes)
+  remember
   echo "work/ has $PINNED with $(fixes | wc -l | tr -d ' ') fixes. Commit there, then: ./fixes.sh save"
 }
 
-backport() { # <commit>
-  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || fail "give the full id of the commit, 40 characters"
-  is_open || open
-  finished
+backport() { # <commit, or its address on GitHub>
+  local id="${1%%[?#]*}"
+  id="${id##*/}"
+  local where="On the page of the pull request, click the id in 'merged commit ... into dev' and copy the address"
+  [[ "$id" =~ ^[0-9a-f]{40}$ ]] || fail "this is not the address or the full id (40 characters) of a commit. $where"
+  # Somebody can have removed a fix, or raised the version, since work/ was made
+  if is_open && fixes_unchanged && [[ "$(base)" == "$PINNED" || "$(saved 2)" == "$PINNED" ]]; then
+    finished
+  else
+    open
+  fi
   # Two deep: a change is the difference with the commit before it
-  in_work fetch --quiet --depth 2 origin "$1"
+  in_work fetch --quiet --depth 2 origin "$id" || fail "there is no commit $id in $UPSTREAM_URL"
+  if in_work rev-parse --quiet --verify FETCH_HEAD^2 >/dev/null; then
+    fail "this commit only joins two branches, it is not a fix. $where"
+  fi
+  if [[ ! "$(in_work show --no-patch --format=%s FETCH_HEAD)" =~ \(#[0-9]+\)$ ]]; then
+    fail "this can be one part of a fix: the title has no number of a pull request. $where. Sure that you want only this? git -C work cherry-pick -x $id"
+  fi
   in_work cherry-pick -x FETCH_HEAD ||
     fail "this does not fit on $(base). Solve it in work/, 'git status' says how. Then: ./fixes.sh save"
   echo "Added. Now: ./fixes.sh save"
@@ -115,11 +164,12 @@ backport() { # <commit>
 save() {
   is_open || fail "nothing to save, start with ./fixes.sh open"
   finished
-  local new
-  new="$(mktemp -d)"
-  export_to "$new"
+  fixes_unchanged ||
+    fail "fixes/ changed since work/ was made, and saving would undo that. Put fixes/ back with git, save, and make that change again. Nothing to keep in work/? Then delete that folder"
+  export_to "$tmp/new"
   fixes | while IFS= read -r fix; do rm "$fix"; done
-  find "$new" -name '*.patch' -exec mv {} "$root/fixes/" \;
+  find "$tmp/new" -name '*.patch' -exec mv {} "$root/fixes/" \;
+  remember
   echo "fixes/ has $(fixes | wc -l | tr -d ' ') fixes, made for $(base)"
   if [[ "$(base)" != "$PINNED" ]]; then
     echo "The version we use is still $PINNED, change that too"
@@ -127,37 +177,48 @@ save() {
 }
 
 # Uses only the index, so it needs no name for git and leaves work/ alone
-check() { # [version]
-  local version="${1:-$PINNED}" fix tree bad=0
-  fetch "$PINNED"
-  fetch "$version"
-  GIT_INDEX_FILE="$(mktemp -d)/index"
-  export GIT_INDEX_FILE
-  in_work read-tree "refs/tags/$version"
+try_on() { # <version>
+  local fix tree bad=0
+  in_work read-tree "refs/tags/$1"
   while IFS= read -r fix; do
     tree="$(in_work write-tree)"
-    if in_work apply --cached --check --reverse "$fix" 2>/dev/null; then
-      echo "in upstream: ${fix##*/} is part of $version, it can go"
-      bad=1
-    elif in_work apply --cached "$fix" 2>/dev/null; then
+    if in_work apply --cached "$fix" 2>/dev/null && exact "$fix"; then
       echo "fits:        ${fix##*/}"
-    elif in_work apply --cached --3way "$fix" >/dev/null 2>&1; then
-      echo "moved:       ${fix##*/} fits after ./fixes.sh update $version"
-      bad=1
-    else
-      echo "conflict:    ${fix##*/} needs work on $version"
-      bad=1
+      continue
+    fi
+    bad=1
+    in_work read-tree --reset "$tree"
+    if ! in_work apply --cached --3way "$fix" >/dev/null 2>&1; then
+      echo "conflict:    ${fix##*/} needs work on $1"
       # Leave this one out and go on with the others
       in_work read-tree --reset "$tree"
+    elif [[ "$(in_work write-tree)" == "$tree" ]]; then
+      echo "in upstream: ${fix##*/} is part of $1, it can go"
+    else
+      echo "moved:       ${fix##*/} fits after ./fixes.sh update $1"
     fi
   done < <(fixes)
-  unset GIT_INDEX_FILE
   return "$bad"
 }
 
+check() { # [version]
+  local version="${1:-$PINNED}"
+  nothing_unsaved
+  fetch "$PINNED"
+  fetch "$version"
+  export GIT_INDEX_FILE="$tmp/index"
+  # A fix on top of another one can only be compared when git knows the first
+  [[ "$version" == "$PINNED" ]] || try_on "$PINNED" >/dev/null || true
+  try_on "$version"
+}
+
 update() { # <version>
-  is_open || open
-  finished
+  # The version we use may be changed already: work/ still has the old one
+  if is_open && fixes_unchanged; then
+    finished
+  else
+    open
+  fi
   local old
   old="$(base)"
   fetch "$1"
@@ -171,7 +232,7 @@ case "${1:-}" in
   check) check "${2:-}" ;;
   backport | update) "$1" "${2:?usage: ./fixes.sh $1 <$([[ $1 == update ]] && echo version || echo commit)>}" ;;
   *)
-    sed -n '2,11s/^# \{0,1\}//p' "$0"
+    sed -n '2,12s/^# \{0,1\}//p' "$0"
     exit 1
     ;;
 esac

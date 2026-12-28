@@ -16,7 +16,7 @@ sha=$(printf '%s\n' "${refs}" | sort -k2 | tail -n1 | cut -f1)
 
 # Before the change, because moving a fix starts at the version it was made for
 ./fixes.sh check "${tag}" || {
-    echo "Nothing is changed. First move the fixes, then run this again:" >&2
+    echo "Nothing is changed yet. A fix has to move when Home Assistant changed the same file. Do this, then run this again:" >&2
     echo "  ./fixes.sh update ${tag} && ./fixes.sh save" >&2
     exit 1
 }

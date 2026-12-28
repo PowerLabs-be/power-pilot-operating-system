@@ -40,6 +40,7 @@ echo new > work/buildroot-external/pp-test
 git -C work add -A && git -C work commit --quiet -m "Own test fix"
 works "save" ./fixes.sh save
 fix=$(ls fixes/*-Own-test-fix.patch)
+cp "${fix}" "${tmp}/good"
 works "check" ./fixes.sh check
 works "it is in the source" scripts/prepare-upstream.sh os dev1
 works "both changes are there" eval 'has "changed by a test" "os/${file}" && [ -f os/buildroot-external/pp-test ]'
@@ -57,10 +58,11 @@ rm "${fix%.patch}.diff"
 works "after removing it" scripts/prepare-upstream.sh os dev1
 works "nothing of it is left" eval '! has "changed by a test" "os/${file}" && [ ! -e os/buildroot-external/pp-test ]'
 
-echo "# a new version of Home Assistant OS that changes the same place"
-works "save it again" ./fixes.sh save
+echo "# a new version of Home Assistant OS that changes the same file"
+cp "${tmp}/good" "${fix}"
 next="${UPSTREAM_TAG%%.*}.99"
-blob=$(git -C os show "${UPSTREAM_TAG}:${file}" | insert 12 "new" | git -C os hash-object -w --stdin)
+# Above our change, so git would still take the fix as it is and could put it in the wrong place
+blob=$(git -C os show "${UPSTREAM_TAG}:${file}" | insert 2 "new" | git -C os hash-object -w --stdin)
 export GIT_INDEX_FILE="${tmp}/index"
 git -C os read-tree "${UPSTREAM_TAG}" && git -C os update-index --cacheinfo "100644,${blob},${file}"
 git -C os tag "${next}" "$(git -C os commit-tree -p "${UPSTREAM_TAG}^{commit}" -m next "$(git -C os write-tree)")"

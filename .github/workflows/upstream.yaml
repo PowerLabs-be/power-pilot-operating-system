@@ -34,6 +34,10 @@ jobs:
 
       - name: Try the newest Home Assistant OS
         id: try
+        env:
+          # Moving a fix makes a commit
+          GIT_COMMITTER_NAME: Power Pilot
+          GIT_COMMITTER_EMAIL: noreply@github.com
         run: |
           tag=$(curl -fsSL --retry 3 https://version.home-assistant.io/beta.json | jq -er .hassos.ova)
           . ./upstream.env
@@ -41,15 +45,26 @@ jobs:
             echo "Nothing new, we use $tag" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # Most updates move a fix. When git can do that alone, look at the rest too
           try() {
-            scripts/bump-upstream.sh "$tag" && scripts/prepare-upstream.sh os && tests/test_cli.sh os \
+            { scripts/bump-upstream.sh "$tag" \
+              || { ./fixes.sh update "$tag" && ./fixes.sh save && scripts/bump-upstream.sh "$tag"; }; } \
+              && scripts/prepare-upstream.sh os && tests/test_cli.sh os \
               && PP_SIGNING=$(mktemp -d) scripts/builder.sh os /pp/tests/test_config.sh
           }
           result="Our fixes, patches and settings fit on it."
           try 2>&1 | tee log.txt || result="Something of ours has to change first, see the end of the log."
+          moved=$(grep -E '^(moved|in upstream|conflict):' log.txt || true)
           {
             echo "$result"
             echo
+            if [ -n "$moved" ]; then
+              echo "Fixes to move, see \"With a new Home Assistant OS\" in README.md:"
+              echo '```'
+              echo "$moved"
+              echo '```'
+              echo
+            fi
             echo '```'
             tail -n 40 log.txt
             echo '```'

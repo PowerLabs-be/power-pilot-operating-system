@@ -80,10 +80,10 @@ A pull request does the same and builds the board `ova`. For a kernel option, or
 
 | | |
 |---|---|
-| `fits` | nothing to do |
-| `in upstream` | Home Assistant has it now, ours can go |
-| `moved` | `./fixes.sh update <version>`, `./fixes.sh save` |
-| `conflict` | the same, but git asks you to solve something in `work/` first |
+| `fits` | nothing to do: the files it changes are exactly what they were when you saved it |
+| `moved` | normal at an update, those files changed: `./fixes.sh update <version>`, then `./fixes.sh save` |
+| `in upstream` | Home Assistant has it now. The same two commands drop ours |
+| `conflict` | the same two, but git first asks you to solve something in `work/` |
 
 It changes nothing until all of them fit. A patch in `power-pilot/patches/` that no longer fits stops the pull request: take a newer one, or delete it when the new version has the change.
 
