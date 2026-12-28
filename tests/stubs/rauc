@@ -1,0 +1,7 @@
+#!/bin/sh
+echo "rauc $*" >> "$STUB/log"
+case "$*" in
+    *info*) [ -f "$STUB/rauc-info" ] && cat "$STUB/rauc-info" ;;
+    install*) cp "$PP_ROOT/etc/rauc/keyring.pem" "$STUB/keyring-at-install"; [ ! -e "$STUB/install-fails" ] ;;
+    *) exit 99 ;;
+esac

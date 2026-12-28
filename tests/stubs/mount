@@ -1,0 +1,6 @@
+#!/bin/sh
+# A bind mount, by swapping directories
+echo "mount $*" >> "$STUB/log"
+last=""
+eval "last=\${$#}"
+mv "$last" "$last.under" && cp -R "$3" "$last"

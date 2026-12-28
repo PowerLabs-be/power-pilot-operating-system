@@ -1,0 +1,22 @@
+{
+  "channel": "stable",
+  "supervisor": "2026.12.5.dev1601",
+  "homeassistant": { "default": "2026.12.3", "qemux86-64": "2026.12.3" },
+  "hassos": { "ova": "19.0" },
+  "hassos-upgrade": {},
+  "ota": "https://github.com/PowerLabs-be/power-pilot-operating-system/releases/download/{version}/{os_name}_{board}-{version}.raucb",
+  "cli": "2026.10.1",
+  "dns": "2026.10.0",
+  "audio": "2026.10.0",
+  "multicast": "2026.10.0",
+  "observer": "2026.08.0",
+  "images": {
+    "core": "ghcr.io/powerlabs-be/{machine}-power-pilot-core",
+    "supervisor": "ghcr.io/home-assistant/{arch}-hassio-supervisor",
+    "cli": "ghcr.io/home-assistant/{arch}-hassio-cli",
+    "audio": "ghcr.io/home-assistant/{arch}-hassio-audio",
+    "dns": "ghcr.io/home-assistant/{arch}-hassio-dns",
+    "observer": "ghcr.io/home-assistant/{arch}-hassio-observer",
+    "multicast": "ghcr.io/home-assistant/{arch}-hassio-multicast"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "channel": "stable",
+  "auto_update": false,
+  "homeassistant": "2026.12.3",
+  "supervisor": "2026.12.4",
+  "hassos_unrestricted": "18.4",
+  "hassos_upgrade": { "18": "18.3" },
+  "ota": "https://os-artifacts.home-assistant.io/{version}/{os_name}_{board}-{version}.raucb",
+  "cli": "2026.10.1",
+  "dns": "2026.10.0",
+  "audio": "2026.10.0",
+  "multicast": "2026.10.0",
+  "observer": "2026.08.0",
+  "image": {
+    "homeassistant": "ghcr.io/home-assistant/{machine}-homeassistant",
+    "supervisor": "ghcr.io/home-assistant/{arch}-hassio-supervisor",
+    "cli": "ghcr.io/home-assistant/{arch}-hassio-cli",
+    "audio": "ghcr.io/home-assistant/{arch}-hassio-audio",
+    "dns": "ghcr.io/home-assistant/{arch}-hassio-dns",
+    "observer": "ghcr.io/home-assistant/{arch}-hassio-observer",
+    "multicast": "ghcr.io/home-assistant/{arch}-hassio-multicast"
+  }
+}

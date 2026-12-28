@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Move a real Home Assistant OS to Power Pilot OS in a virtual machine.
+
+Boots an official image, sets it up like a user would, runs pp-migrate.sh,
+restarts and checks that everything is still there. Then goes back to Home
+Assistant OS and forward again. Needs QEMU with KVM (Linux) or HVF (macOS), ssh
+and internet. Only standard Python. The guest uses QEMU's user network: it can
+reach out, and nothing but this script can reach in.
+"""
+
+import argparse
+import functools
+import http.server
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+REPO = Path(__file__).resolve().parents[2]
+HOST = "10.0.2.2"  # this computer, seen from the guest
+SENSOR = "sensor.power_pilot_migration_test"
+APP = "local_migration_test"
+# A small public image that keeps running; the app store itself is not needed
+APP_CONFIG = """
+name: Migration test
+description: Has to survive the migration
+slug: migration_test
+version: "2"
+image: registry
+arch: [aarch64, amd64]
+startup: services
+boot: auto
+"""
+STARTED = time.monotonic()
+
+
+def log(text):
+    """Print with the elapsed time."""
+    print(f"[{time.monotonic() - STARTED:6.0f}s] {text}", flush=True)
+
+
+def check(name, condition, detail=""):
+    """Stop at the first thing that is wrong."""
+    if not condition:
+        raise SystemExit(f"FAILED: {name} {detail}")
+    log(f"ok    {name}")
+
+
+def wait_for(what, function, timeout, interval=5):
+    """Call function until it returns something true."""
+    end = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < end:
+        try:
+            if result := function():
+                return result
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as err:
+            last = err
+        time.sleep(interval)
+    raise SystemExit(f"FAILED: no {what} after {timeout} s ({last})")
+
+
+class Guest:
+    """The virtual machine."""
+
+    def __init__(self, args, work):
+        self.args = args
+        self.work = work
+        self.process = None
+        self.disk = work / "disk.qcow2"
+        self.key = work / "ssh"
+        subprocess.run(
+            ["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2"]
+            + ["-b", str(args.image.resolve()), str(self.disk), "32G"],
+            check=True,
+        )
+        # HAOS copies authorized_keys from a disk with the label CONFIG
+        subprocess.run(
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.key)],
+            check=True,
+        )
+        (work / "config").mkdir()
+        shutil.copy(f"{self.key}.pub", work / "config" / "authorized_keys")
+
+    def start(self):
+        """Start QEMU."""
+        if self.args.arch == "aarch64":
+            code = self.args.firmware or "/opt/homebrew/share/qemu/edk2-aarch64-code.fd"
+            variables = self.work / "vars.fd"
+            if not variables.exists():
+                variables.write_bytes(bytes(os.path.getsize(code)))
+            machine = [
+                "qemu-system-aarch64", "-M", "virt",
+                "-drive", f"if=pflash,format=raw,readonly=on,file={code}",
+                "-drive", f"if=pflash,format=raw,file={variables}",
+            ]  # fmt: skip
+        else:
+            machine = [
+                "qemu-system-x86_64", "-M", "q35",
+                "-bios", str(self.args.firmware or "/usr/share/ovmf/OVMF.fd"),
+            ]  # fmt: skip
+        command = machine + [
+            "-accel", self.args.accel,
+            "-cpu", "max" if self.args.accel == "tcg" else "host", "-smp", "4", "-m", "4096",
+            "-display", "none",
+            "-serial", f"file:{self.work}/serial-{int(time.time())}.log",
+            "-drive", f"if=none,id=disk,file={self.disk},discard=unmap",
+            "-device", "virtio-blk-pci,drive=disk,bootindex=0",
+            "-drive", f"if=none,id=config,format=raw,read-only=on,file.driver=vvfat,file.dir={self.work}/config,file.label=CONFIG",
+            "-device", "virtio-blk-pci,drive=config",
+            "-nic", "user,model=virtio-net-pci"
+            f",hostfwd=tcp:127.0.0.1:{self.args.ssh_port}-:22222"
+            # Core listens on 80 on a new system, on 8123 on an older one
+            f",hostfwd=tcp:127.0.0.1:{self.args.web_port}-:80"
+            f",hostfwd=tcp:127.0.0.1:{self.args.web_port + 1}-:8123",
+        ]  # fmt: skip
+        self.process = subprocess.Popen(
+            command, stdout=(self.work / "qemu.log").open("ab"), stderr=subprocess.STDOUT
+        )
+
+    def stop(self):
+        """Power off without asking."""
+        if self.process:
+            self.process.kill()
+            self.process.wait()
+
+    def run(self, command, timeout=120, ok=True):
+        """Run a command as root on the host OS and return its output."""
+        if self.process.poll() is not None:
+            raise SystemExit(f"FAILED: QEMU stopped, see {self.work}/qemu.log")
+        result = subprocess.run(
+            ["ssh", "-p", str(self.args.ssh_port), "-i", str(self.key)]
+            + ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
+            + ["-o", "LogLevel=ERROR", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+            + ["root@127.0.0.1", command],
+            capture_output=True, text=True, timeout=timeout,
+        )  # fmt: skip
+        if ok and result.returncode:
+            raise subprocess.SubprocessError(
+                f"'{command}' -> {result.returncode}: {result.stdout}{result.stderr}"
+            )
+        return result.stdout + ("" if ok else result.stderr)
+
+    def write(self, command, text):
+        """Run a command with text on its input."""
+        script = f"{command} << 'END_OF_TEXT'\n{text.strip()}\nEND_OF_TEXT\n"
+        return self.run(script, timeout=300)
+
+    def ha(self, command):
+        """Run the CLI and return its data."""
+        return json.loads(self.run(f"ha {command} --raw-json --no-progress"))["data"]
+
+    def os_release(self):
+        """Return /etc/os-release."""
+        lines = self.run("cat /etc/os-release").splitlines()
+        return {k: v.strip('"') for k, _, v in (line.partition("=") for line in lines)}
+
+    def core_url(self, core):
+        """Return the address of Core on this computer."""
+        return f"http://127.0.0.1:{self.args.web_port + (core['port'] != 80)}"
+
+    def reboot(self, command="ha host reboot"):
+        """Restart and wait for the login."""
+        boot_id = "cat /proc/sys/kernel/random/boot_id"
+        before = self.run(boot_id)
+        log(f"restarting: {command}")
+        try:
+            self.run(command, timeout=60, ok=False)
+        except subprocess.TimeoutExpired:
+            pass
+        wait_for("restart", lambda: self.run(boot_id, timeout=15) != before, 600)
+
+    def wait_ready(self, timeout=900):
+        """Wait until the Supervisor and Core both run and nothing is moving."""
+
+        def ready():
+            supervisor = self.ha("supervisor info")
+            core = self.ha("core info")
+            if (
+                core["version"] in (None, "landingpage")
+                # After going back the Supervisor is newer than the official one
+                or supervisor["update_available"]
+            ):
+                return None
+            if self.run("docker inspect -f '{{.State.Status}}' homeassistant").strip() != "running":
+                return None
+            urllib.request.urlopen(f"{self.core_url(core)}/manifest.json", timeout=5)
+            return {"supervisor": supervisor, "core": core}
+
+        return wait_for("running Core", ready, timeout, 10)
+
+
+class Core:
+    """Home Assistant Core over HTTP."""
+
+    def __init__(self, url):
+        self.url = url
+        self.token = None
+        self.refresh = None
+
+    def call(self, path, data=None, form=False):
+        """Send a request, a POST when there is data."""
+        headers = {}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        body = None
+        if form:
+            body = urllib.parse.urlencode(data).encode()
+        elif data is not None:
+            body = json.dumps(data).encode()
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(self.url + path, body, headers)
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.loads(response.read() or b"null")
+
+    def login(self):
+        """Get a new access token. Works only if the user still exists."""
+        self.token = None
+        result = self.call(
+            "/auth/token",
+            {"grant_type": "refresh_token", "refresh_token": self.refresh, "client_id": self.url},
+            form=True,
+        )
+        self.token = result["access_token"]
+
+    def onboard(self):
+        """Do the first-start wizard."""
+        user = {"client_id": self.url, "name": "Test", "username": "test"}
+        user |= {"password": os.urandom(12).hex(), "language": "nl"}
+        code = self.call("/api/onboarding/users", user)["auth_code"]
+        tokens = self.call(
+            "/auth/token",
+            {"grant_type": "authorization_code", "code": code, "client_id": self.url},
+            form=True,
+        )
+        self.token, self.refresh = tokens["access_token"], tokens["refresh_token"]
+        self.call("/api/onboarding/core_config", {})
+        self.call("/api/onboarding/analytics", {})
+        self.call(
+            "/api/onboarding/integration", {"client_id": self.url, "redirect_uri": self.url}
+        )
+
+    def entries(self):
+        """Return the ids of all integrations."""
+        entries = self.call("/api/config/config_entries/entry")
+        return {entry["entry_id"]: entry["domain"] for entry in entries}
+
+    def history(self, since):
+        """Return the recorded values of the test sensor."""
+        query = urllib.parse.urlencode({"filter_entity_id": SENSOR, "minimal_response": ""})
+        result = self.call(f"/api/history/period/{urllib.parse.quote(since)}?{query}")
+        return [state["state"] for state in result[0]] if result else []
+
+
+def serve(directory, port):
+    """Serve the bundle, the CA and the version file to the guest."""
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            with (directory.parent / "http.log").open("a") as file:
+                file.write(f"{time.time():.0f} {format % args}\n")
+
+    handler = functools.partial(Handler, directory=str(directory))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def trust(guest):
+    """Trust the CA of a firewall that inspects TLS, until the next restart."""
+    if not guest.args.extra_ca:
+        return
+    guest.write(
+        "cp -R /etc/ssl /run/ssl-test && mount -o bind /run/ssl-test /etc/ssl && "
+        "cat >> /etc/ssl/certs/ca-certificates.crt",
+        guest.args.extra_ca.read_text(),
+    )
+    guest.run("systemctl restart docker", timeout=300)
+
+
+def allow_registry(guest, registry):
+    """Let Docker on the official OS use a local registry without TLS."""
+    guest.run(
+        "rm -rf /run/docker-test && cp -R /etc/docker /run/docker-test && "
+        f"jq '.[\"insecure-registries\"] = [\"{registry}\"]' /etc/docker/daemon.json > /run/docker-test/daemon.json && "
+        "mount -o bind /run/docker-test /etc/docker && systemctl reload docker"
+    )
+
+
+def main():
+    """Run the test."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", type=Path, required=True, help="official HAOS .qcow2")
+    parser.add_argument("--bundle", type=Path, required=True, help="Power Pilot OS .raucb")
+    parser.add_argument("--ca", type=Path, required=True, help="CA that signed the bundle")
+    parser.add_argument("--version-file", type=Path, required=True, help="Power Pilot stable.json")
+    parser.add_argument("--version", required=True, help="version of the bundle")
+    parser.add_argument("--arch", choices=["x86_64", "aarch64"], default="x86_64")
+    parser.add_argument("--work", type=Path, required=True, help="empty directory for this run")
+    parser.add_argument("--insecure-registry", help="registry without TLS, for example 10.0.2.2:5055")
+    parser.add_argument("--extra-ca", type=Path, help="CA of a firewall that inspects TLS on this network")
+    parser.add_argument("--accel", default="hvf" if sys.platform == "darwin" else "kvm")
+    parser.add_argument("--firmware", type=Path, help="UEFI firmware, if it is not in the usual place")
+    parser.add_argument("--http-port", type=int, default=8055)
+    parser.add_argument("--ssh-port", type=int, default=22255)
+    parser.add_argument("--web-port", type=int, default=18155)
+    parser.add_argument("--keep", action="store_true", help="leave the machine running at the end")
+    args = parser.parse_args()
+
+    work = args.work.resolve()
+    www = work / "www"
+    www.mkdir(parents=True)
+    versions = json.loads(args.version_file.read_text())
+    os.link(args.bundle, www / args.bundle.name)
+    shutil.copy(args.ca, www / "power-pilot-os-ca.pem")
+    shutil.copy(args.version_file, www / "stable.json")
+    shutil.copy(REPO / "migrate" / "pp-migrate.sh", www)
+    serve(www, args.http_port)
+    fingerprint = (
+        subprocess.run(
+            ["openssl", "x509", "-in", str(args.ca), "-noout", "-fingerprint", "-sha256"],
+            check=True, capture_output=True, text=True,
+        )  # fmt: skip
+        .stdout.strip().split("=")[1].replace(":", "").lower()
+    )  # fmt: skip
+
+    guest = Guest(args, work)
+    try:
+        # ---- An ordinary Home Assistant OS -----------------------------------
+        log("starting the official Home Assistant OS")
+        guest.start()
+        wait_for("login", lambda: guest.run("echo up"), 300)
+        release = guest.os_release()
+        check(f"runs {release['PRETTY_NAME']}", release["NAME"] == "Home Assistant OS")
+        trust(guest)
+        state = guest.wait_ready(1200)
+        core = Core(guest.core_url(state["core"]))
+        installed = state["core"]["version"]
+        log(f"Core {installed}, Supervisor {state['supervisor']['version']}")
+
+        since = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 60))
+        core.onboard()
+        for value in range(1, 6):
+            core.call(f"/api/states/{SENSOR}", {"state": str(value)})
+            time.sleep(1)
+        folder = "/mnt/data/supervisor/apps/local/migration_test"
+        guest.write(f"mkdir -p {folder} && cat > {folder}/config.yaml", APP_CONFIG)
+        guest.run("ha store reload --no-progress", timeout=300)
+        guest.run(f"ha apps install {APP} --no-progress", timeout=600)
+        guest.run(f"ha apps start {APP} --no-progress", timeout=300)
+        time.sleep(20)  # the recorder writes every few seconds, integrations settle
+        entries = core.entries()
+        check("history recorded", core.history(since)[:5] == list("12345"))
+        log(f"{len(entries)} integrations: {', '.join(sorted(entries.values()))}")
+
+        # ---- Migrate ---------------------------------------------------------
+        web = f"http://{HOST}:{args.http_port}"
+        guest.run(f"curl -fsS -o /mnt/data/pp-migrate.sh {web}/pp-migrate.sh")
+        output = guest.run(
+            f"curl -fsS -o /mnt/data/b.raucb {web}/{args.bundle.name}; rauc install /mnt/data/b.raucb; "
+            "echo exit=$?; rm /mnt/data/b.raucb", 300, ok=False,
+        )  # fmt: skip
+        check("official OS refuses our bundle by itself", "exit=0" not in output and "signature" in output, output)
+
+        options = ""
+        if args.insecure_registry:
+            allow_registry(guest, args.insecure_registry)
+            options = "PP_MANIFEST_OPTIONS=--insecure"
+        migrate = (
+            f"PP_RELEASE_URL={web} PP_VERSION_URL={web}/stable.json PP_VERSION={args.version} "
+            f"PP_CA_SHA256={fingerprint} {options} sh /mnt/data/pp-migrate.sh"
+        )
+        print(guest.run(f"{migrate} --check"))
+        print(guest.run(f"{migrate} --yes", timeout=1200))
+        check("keyring of the running system is back", "power-pilot" not in guest.run("mount"))
+        guest.reboot()
+
+        # ---- Power Pilot OS --------------------------------------------------
+        def is_power_pilot(first):
+            release = guest.os_release()
+            check(f"runs {release['PRETTY_NAME']}", release["NAME"] == "Power Pilot OS")
+            check("version", release["VERSION_ID"] == args.version)
+            state = guest.wait_ready()
+            log(f"Core {state['core']['version']}, Supervisor {state['supervisor']['version']}")
+            image = versions["images"]["core"].replace("{machine}", release["SUPERVISOR_MACHINE"])
+            check("Core is ours", state["core"]["image"] == image, state["core"]["image"])
+            check("same Core version", state["core"]["version"] == installed)
+            container = guest.run("docker inspect -f '{{.Config.Image}}' homeassistant").strip()
+            check("our Core is what runs", container.startswith(image), container)
+            environment = guest.run("docker inspect -f '{{.Config.Env}}' hassio_supervisor")
+            check("Supervisor has our version URL", release["SUPERVISOR_VERSION_URL"] in environment)
+            resolution = guest.ha("resolution info")
+            check("healthy", not resolution["unhealthy"], resolution["unhealthy"])
+            check(
+                "unsupported only because of the version URL",
+                set(resolution["unsupported"]) <= {"custom_update_source"},
+                resolution["unsupported"],
+            )
+            same_home()
+            check("app still runs", guest.ha(f"apps info {APP}")["state"] == "started")
+            if first:
+                core.call(f"/api/states/{SENSOR}", {"state": "6"})
+                time.sleep(15)
+                check("new history is recorded", "6" in core.history(since))
+
+        def same_home():
+            wait_for("login of the old user", lambda: core.login() or True, 300)
+            wait_for("integrations", lambda: entries.items() <= core.entries().items(), 120)
+            check("user and integrations are the same", True)
+            wait_for("old history", lambda: core.history(since)[:5] == list("12345"), 120)
+            check("old history is there", True)
+
+        def adopt_log():
+            journal = guest.run("journalctl -b -u power-pilot-adopt --no-pager -o cat")
+            check("power-pilot-adopt has run", "Finished" in journal, journal)
+            return [line for line in journal.splitlines() if line.startswith("[")]
+
+        is_power_pilot(first=True)
+        print("\n".join(adopt_log()))
+        guest.reboot("ha host reboot")
+        is_power_pilot(first=False)
+        lines = adopt_log()
+        check("second start: nothing left to adopt", not lines, lines)
+
+        # ---- And back --------------------------------------------------------
+        guest.reboot("ha os boot-slot other")
+        release = guest.os_release()
+        check(f"runs {release['PRETTY_NAME']} again", release["NAME"] == "Home Assistant OS")
+        trust(guest)
+        state = wait_for(
+            "official Core",
+            lambda: (s := guest.wait_ready()) and "home-assistant" in s["core"]["image"] and s,
+            600,
+        )
+        check("same Core version", state["core"]["version"] == installed)
+        same_home()
+
+        guest.reboot("ha os boot-slot other")
+        is_power_pilot(first=False)
+        log("ALL PASSED")
+        if args.keep:
+            print(f"ssh -p {args.ssh_port} -i {guest.key} root@127.0.0.1")
+            guest.process.wait()
+    finally:
+        guest.stop()
+
+
+if __name__ == "__main__":
+    main()

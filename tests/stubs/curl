@@ -1,0 +1,11 @@
+#!/bin/sh
+# Serves $STUB/www/<last part of the URL>
+echo "curl $*" >> "$STUB/log"
+out=""
+while [ $# -gt 1 ]; do
+    [ "$1" != -o ] || out="$2"
+    shift
+done
+file="$STUB/www/${1##*/}"
+[ -f "$file" ] || { echo "curl: (22) 404" >&2; exit 22; }
+if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
