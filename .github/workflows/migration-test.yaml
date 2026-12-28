@@ -35,8 +35,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest version pp-migrate.sh accepts
+          # The oldest version pp-migrate.sh accepts, and a home that had a login
+          # for Home Assistant Cloud
           - from: "18.3"
+            options: --cloud-login
           # Raise it now and then, but never above the version in upstream.env
           - from: "18.4"
             weekly: newest
@@ -86,8 +88,10 @@ jobs:
           curl -fsSL "${url/\{channel\}/stable}" | jq --arg v "$version" '.hassos.ova = $v' > stable.json
 
       - name: Migrate, restart, go back, go forward
+        env:
+          OPTIONS: ${{ matrix.options }}
         run: |
-          python3 -u tests/vm/migration_test.py --image haos.qcow2 --bundle "$BUNDLE" --ca image/build-ca-ova.pem \
+          python3 -u tests/vm/migration_test.py ${OPTIONS:+"$OPTIONS"} --image haos.qcow2 --bundle "$BUNDLE" --ca image/build-ca-ova.pem \
             --version-file stable.json --version "$VERSION" --work "$RUNNER_TEMP/vm"
 
       - name: Keep the logs

@@ -7,6 +7,9 @@ Assistant OS and forward again. Needs QEMU with KVM (Linux) or HVF (macOS), ssh
 and internet. Only standard Python. The guest uses QEMU's user network: it can
 reach the internet, and nothing but this script can reach in. lan_filter.py keeps
 it away from the devices in the network of this computer.
+
+With --cloud-login the home also had a login for Home Assistant Cloud. That login
+is made up, and lan_filter.py keeps it inside the virtual machine.
 """
 
 import argparse
@@ -15,6 +18,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +35,8 @@ HOST = "10.0.2.2"  # this computer, seen from the guest
 SENSOR = "sensor.power_pilot_migration_test"
 APP = "local_migration_test"
 CONFIG = "/mnt/data/supervisor/homeassistant"  # the folder /config of Core
+LOGIN_FILES = ".storage/cloud .cloud/production_auth.json"
+CLOUD_NAMES = re.compile(r"Nabu ?Casa|(?:Home Assistant|Power Pilot) (?:Cloud|Link)\b")
 # A small public image that keeps running; the app store itself is not needed
 APP_CONFIG = """
 name: Migration test
@@ -41,6 +47,22 @@ image: registry
 arch: [aarch64, amd64]
 startup: services
 boot: auto
+"""
+# Runs in the container of Core, that has a library for this
+ASK = """
+import asyncio, json, aiohttp
+
+async def main(port, token, commands):
+    url = f"http://localhost:{port}/api/websocket"
+    async with aiohttp.ClientSession() as session, session.ws_connect(url, max_msg_size=0) as socket:
+        await socket.receive_json()
+        await socket.send_json({"type": "auth", "access_token": token})
+        answers = [await socket.receive_json()]
+        for number, command in enumerate(commands, 1):
+            await socket.send_json({"id": number, **command})
+            answers.append(await socket.receive_json())
+        print(json.dumps(answers))
+
 """
 STARTED = time.monotonic()
 
@@ -135,7 +157,9 @@ class Guest:
         address, _, port = (self.args.insecure_registry or "").partition(":")
         if address == HOST and port:
             host_ports.add(int(port))
-        self.dropped = lan_filter.start(*ports, host_ports, self.process.kill)
+        self.dropped = lan_filter.start(
+            *ports, host_ports, self.process.kill, cloud=not self.args.cloud_login
+        )
 
     def stop(self):
         """Power off without asking."""
@@ -197,6 +221,16 @@ class Guest:
             f"jq 'del(.refresh_token) | .version = \"{version}\"' homeassistant.json > new.json && "
             "mv new.json homeassistant.json && systemctl start haos-supervisor"
         )
+
+    def ask(self, core, *commands):
+        """Send websocket commands to Core and return the results."""
+        arguments = json.dumps([self.ha("core info")["port"], core.token, commands])
+        script = f"{ASK}\nasyncio.run(main(*json.loads({arguments!r})))"
+        output = self.write("docker exec -i homeassistant python3 -P -", script)
+        answers = json.loads(output)[1:]
+        for command, answer in zip(commands, answers):
+            check(f"answer to {command['type']}", answer["success"], answer)
+        return [answer["result"] for answer in answers]
 
     def core_url(self, core):
         """Return the address of Core on this computer."""
@@ -329,6 +363,84 @@ def allow_registry(guest, registry):
     )
 
 
+def add_cloud_login(guest, core, image):
+    """Give the home a made-up login for Home Assistant Cloud and stop Core.
+
+    The official Core must never run with it: it would try to log in. And if it
+    does, lan_filter.py keeps that inside. Returns what must stay the same.
+    """
+    # Or every name the filter stops is asked again, at a DNS server it stops too
+    guest.run("ha dns options --fallback=false --no-progress")
+    lookup = "docker exec homeassistant python3 -c 'import socket; socket.getaddrinfo(\"{}\", 443)' 2>&1"
+    wait_for("DNS", lambda: guest.run(lookup.format("version.home-assistant.io")) == "", 120)
+    for name in ("cloud.nabucasa.com", "cognito-idp.us-east-1.amazonaws.com"):
+        check(f"{name} can't be reached", "gaierror" in guest.run(lookup.format(name), ok=False))
+    check("because the filter stops it", guest.dropped[lan_filter.CLOUD_NAME])
+
+    guest.ask(
+        core,
+        {
+            "type": "backup/config/update",
+            "agents": {"cloud.cloud": {"protected": True}},
+            "create_backup": {"agent_ids": ["cloud.cloud"], "password": "made-up"},
+            "automatic_backups_configured": True,
+        }
+    )
+    guest.run("ha core stop --no-progress", timeout=300)
+    check("Core has stopped", not core_runs(guest))
+    guest.dropped[lan_filter.CLOUD_NAME] = 0  # what counts is who asks from now on
+    guest.write(
+        f"docker run --rm -i --network none -v {CONFIG}:/config --entrypoint python3 {image} -P -",
+        (Path(__file__).parent / "cloud_login.py").read_text(),
+    )
+    return login_files(guest)
+
+
+def core_runs(guest):
+    """Return if the container of Core runs."""
+    return "true" in guest.run("docker inspect -f '{{.State.Running}}' homeassistant", ok=False)
+
+
+def login_files(guest):
+    """Return the files of the login, that stay for a way back."""
+    return guest.run(f"cd {CONFIG} && sha256sum {LOGIN_FILES}")
+
+
+def check_cloud_login(guest, core, files):
+    """Nothing is left of the login except its files, and nothing uses it."""
+
+    def cleaned():
+        return "cloud" not in core.entries().values()
+
+    wait_for("clean-up after Home Assistant Cloud", cleaned, 120)
+    time.sleep(10)  # its last steps
+    entries, users, voice, backup, repairs = guest.ask(
+        core,
+        {"type": "config_entries/get"},
+        {"type": "config/auth/list"},
+        {"type": "assist_pipeline/pipeline/list"},
+        {"type": "backup/config/info"},
+        {"type": "repairs/list_issues"},
+    )
+    found = CLOUD_NAMES.findall(json.dumps([entries, users, voice]))
+    check("no name of the cloud service", not found, found)
+    preferred = next(p for p in voice["pipelines"] if p["id"] == voice["preferred_pipeline"])
+    check(
+        "the preferred voice assistant is the same one, without speech of the cloud",
+        "cloud" in preferred["id"] and not preferred["stt_engine"] and not preferred["tts_engine"],
+        preferred,
+    )
+    config = backup["config"]
+    agents = config["create_backup"]["agent_ids"]
+    check("backups go to this device", [a.endswith(".local") for a in agents] == [True], agents)
+    check("and never to the cloud", "cloud.cloud" not in config["agents"], config["agents"])
+    issues = [i["issue_id"] for i in repairs["issues"] if i["domain"] == "power_pilot"]
+    check("a notice tells about the backups", "backup_moved_to_device" in issues, issues)
+    check("the files of the login are the same", login_files(guest) == files)
+    asked = guest.dropped[lan_filter.CLOUD_NAME]
+    check("nothing asked for Home Assistant Cloud", not asked, asked)
+
+
 def main():
     """Run the test."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -339,6 +451,7 @@ def main():
     parser.add_argument("--version", required=True, help="version of the bundle")
     parser.add_argument("--arch", choices=["x86_64", "aarch64"], default="x86_64")
     parser.add_argument("--work", type=Path, required=True, help="empty directory for this run")
+    parser.add_argument("--cloud-login", action="store_true", help="the home had a login for Home Assistant Cloud")
     parser.add_argument("--insecure-registry", help="registry without TLS, for example 10.0.2.2:5055")
     parser.add_argument("--extra-ca", type=Path, help="CA of a firewall that inspects TLS on this network")
     parser.add_argument("--accel", default="hvf" if sys.platform == "darwin" else "kvm")
@@ -403,6 +516,8 @@ def main():
         entries = core.entries()
         check("history recorded", core.history(since)[:5] == list("12345"))
         log(f"{len(entries)} integrations: {', '.join(sorted(entries.values()))}")
+        if args.cloud_login:
+            login = add_cloud_login(guest, core, f"{state['core']['image']}:{installed}")
 
         # ---- Migrate ---------------------------------------------------------
         web = f"http://{HOST}:{args.http_port}"
@@ -424,6 +539,8 @@ def main():
         print(guest.run(f"{migrate} --check"))
         print(guest.run(f"{migrate} --yes", timeout=1200))
         check("keyring of the running system is back", "power-pilot" not in guest.run("mount"))
+        if args.cloud_login:
+            check("the official Core did not run with the login", not core_runs(guest))
         guest.reboot()
 
         # ---- Power Pilot OS --------------------------------------------------
@@ -468,10 +585,16 @@ def main():
 
         is_power_pilot(first=True)
         print("\n".join(adopt_log()))
+        if args.cloud_login:
+            check_cloud_login(guest, core, login)
         guest.reboot("ha host reboot")
         is_power_pilot(first=False)
         lines = adopt_log()
         check("second start: nothing left to adopt", not lines, lines)
+        if args.cloud_login:
+            check_cloud_login(guest, core, login)
+            # Going back, the official Core would try to log in with them
+            guest.run(f"cd {CONFIG} && rm {LOGIN_FILES}")
 
         # ---- And back --------------------------------------------------------
         guest.reboot("ha os boot-slot other")

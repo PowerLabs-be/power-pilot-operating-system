@@ -18,9 +18,17 @@ import time
 HOST = ipaddress.ip_address("10.0.2.2")  # this computer, seen from the guest
 DNS = ipaddress.ip_address("10.0.2.3")
 
+# The servers of Home Assistant Cloud and of its login, as they are in a question
+# for their address and in the first packet of a connection
+CLOUD = (b"nabucasa", b"nabu\x04casa", b"nabu.casa", b"cognito-idp")
+CLOUD_NAME = "Home Assistant Cloud"
 
-def allowed(frame, host_ports):
-    """Return if a packet of the guest may leave, and what it is."""
+
+def allowed(frame, host_ports, cloud=True):
+    """Return if a packet of the guest may leave, and what it is.
+
+    cloud=False also keeps everything for Home Assistant Cloud inside.
+    """
     kind = int.from_bytes(frame[12:14])
     if kind == 0x0806:
         return True, "arp"
@@ -36,6 +44,12 @@ def allowed(frame, host_ports):
     name = f"{destination} {({1: 'icmp', 2: 'igmp', 6: 'tcp', 17: 'udp'}).get(protocol, protocol)} {port}"
     if protocol == 17 and port == 67:
         return str(destination) in ("255.255.255.255", "10.0.2.2"), name
+    if not cloud and destination != HOST:
+        if any(part in frame.lower() for part in CLOUD):
+            return False, CLOUD_NAME
+        # Another DNS server gets its questions encrypted
+        if destination != DNS and port in (53, 853):
+            return False, name
     if destination == DNS:
         return port == 53, name
     if destination == HOST:
@@ -55,7 +69,7 @@ def connect(port):
     raise SystemExit("FAILED: no connection to QEMU for the network filter")
 
 
-def run(source, target, host_ports, dropped, stop):
+def run(source, target, host_ports, cloud, dropped, stop):
     """Pass packets on until QEMU ends. Count what was dropped."""
 
     def read(size):
@@ -70,7 +84,7 @@ def run(source, target, host_ports, dropped, stop):
         while True:
             size = read(4)
             frame = read(int.from_bytes(size))
-            passes, name = allowed(frame, host_ports)
+            passes, name = allowed(frame, host_ports, cloud)
             if passes:
                 target.sendall(size + frame)
             else:
@@ -81,10 +95,10 @@ def run(source, target, host_ports, dropped, stop):
         stop()
 
 
-def start(to_filter, from_filter, host_ports, stop):
+def start(to_filter, from_filter, host_ports, stop, cloud=True):
     """Run the filter next to a test. Returns the counter of dropped packets."""
     dropped = collections.Counter()
-    arguments = (connect(to_filter), connect(from_filter), host_ports, dropped, stop)
+    arguments = (connect(to_filter), connect(from_filter), host_ports, cloud, dropped, stop)
     threading.Thread(target=run, args=arguments, daemon=True).start()
     return dropped
 
