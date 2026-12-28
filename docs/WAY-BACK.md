@@ -2,9 +2,13 @@
 
 Your data stays in place in all these ways. You need the command line of the system for each of them, see [step 2 of the migration](MIGRATE.md#2-open-a-command-line-on-the-system).
 
-**You need a working internet connection, before you start.** Home Assistant OS first deletes the Power Pilot Core and then downloads its own. With internet that takes a few minutes and you get the same version. Without internet nothing in your home works until the connection is back. It then goes on by itself, but may install its newest Core instead of the same version. The same happens when the device falls back to the old system by itself. Your data is not touched by this.
+**You need a working internet connection, before you start.** Home Assistant OS first deletes the Power Pilot Core and then downloads its own. With internet that takes a few minutes and you get the same version, with [one exception](#a-core-version-with-four-numbers). Without internet nothing in your home works until the connection is back. It then goes on by itself, but may install its newest Core instead of the same version. The same happens when the device falls back to the old system by itself. Your data is not touched by this.
 
-Never go back to an *older Core*. The database and the settings of a newer Core can't be read by an older one. The ways below keep the version.
+Never go back to an *older Core*. The database and the settings of a newer Core can't be read by an older one. The ways below don't do that.
+
+### A Core version with four numbers
+
+Look in Settings, System, Repairs, menu, System information. A version such as 2026.12.4.1 is a repair by Power Pilot, and Home Assistant does not have it. Going back then installs the newest Core of Home Assistant, which can be a much newer one. Your data stays, but make a [full backup](MIGRATE.md#1-make-a-backup-and-take-it-off-the-device) first.
 
 ## Soon after the migration
 
@@ -15,7 +19,7 @@ ha os info                    # boot_slots: one of them has your old version
 ha os boot-slot other
 ```
 
-The device restarts by itself. The first start takes some minutes longer because of the downloads. The same command brings you to Power Pilot OS again.
+The device restarts by itself. The first start takes some minutes longer because of the downloads. The same command brings you to Power Pilot OS again. But if Core was updated in the meantime, first wait until Power Pilot has that version too: [`sh pp-migrate.sh --check`](MIGRATE.md#3-check-then-install) tells you.
 
 ## Later
 

@@ -23,6 +23,13 @@ Commit, open a pull request, and wait for it to turn green: the build then ran f
 
 ## Release
 
+Once, before the first release, on GitHub:
+
+- Settings, General, Default branch: choose `power-pilot`. Otherwise "Run workflow" refuses a release, and GitHub never starts the weekly tests.
+- Make [the update certificate](pki/README.md) and give it to the environment `release`.
+
+Then every time:
+
 1. The Core and Supervisor images named in [the version file](https://github.com/PowerLabs-be/power-pilot-version) exist. The build takes the Supervisor and the first-boot page from there.
 2. In GitHub: Actions, Build, Run workflow on `power-pilot`, tick "release". Or push a tag that is equal to the version.
 3. Every board is built and the migration is tested. Then GitHub asks you to approve the last job, which signs and publishes.
@@ -73,6 +80,8 @@ Useful for everybody? Then also offer it to Home Assistant, or to the makers of 
 scripts/prepare-upstream.sh os
 PP_SIGNING=$(mktemp -d) scripts/builder.sh os /pp/tests/test_config.sh
 ```
+
+It does not check the names of kernel options, only a real build does.
 
 A pull request does the same and builds the board `ova`. For a kernel option, or a patch for another board, also build that one: Actions, Build, Run workflow, choose your branch and fill in the board.
 
