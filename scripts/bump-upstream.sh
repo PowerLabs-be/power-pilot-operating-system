@@ -1,6 +1,6 @@
 #!/bin/bash
 # Move to another Home Assistant OS release: look up the commit of the tag and
-# write both to upstream.env. Usage: scripts/bump-upstream.sh <tag>
+# write both to upstream.env, and the version to NOTICE. Usage: scripts/bump-upstream.sh <tag>
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -17,4 +17,6 @@ sed -e "s|^UPSTREAM_TAG=.*|UPSTREAM_TAG=${tag}|" \
     -e "s|^UPSTREAM_SHA=.*|UPSTREAM_SHA=${sha}|" \
     -e "s|^RESPIN=.*|RESPIN=|" upstream.env > upstream.env.new
 mv upstream.env.new upstream.env
+sed -e "s|^Based on Home Assistant Operating System [^ ]*|Based on Home Assistant Operating System ${tag}|" NOTICE > NOTICE.new
+mv NOTICE.new NOTICE
 grep '^UPSTREAM\|^RESPIN' upstream.env

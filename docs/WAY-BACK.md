@@ -2,7 +2,7 @@
 
 Your data stays in place in all these ways. You need the command line of the system for each of them, see [step 2 of the migration](MIGRATE.md#2-open-a-command-line-on-the-system).
 
-**You need a working internet connection, before you start.** Home Assistant OS 18 downloads two things before it starts anything: its command line (version 19 no longer uses that image, so it was removed) and its own Core, in the same version. Without internet nothing in your home works until the connection is back; then it continues by itself within a minute. The same happens when the device falls back to the old system by itself. Your data is not touched by this.
+**You need a working internet connection, before you start.** Home Assistant OS first deletes the Power Pilot Core and then downloads its own. With internet that takes a few minutes and you get the same version. Without internet nothing in your home works until the connection is back. It then goes on by itself, but may install its newest Core instead of the same version. The same happens when the device falls back to the old system by itself. Your data is not touched by this.
 
 Never go back to an *older Core*. The database and the settings of a newer Core can't be read by an older one. The ways below keep the version.
 
@@ -41,7 +41,7 @@ ha host reboot
 
 ## When the device does not start any more
 
-- **It does not start at all.** The start program tries the new system three times and then takes the old one by itself. Turn the power off and on, up to three times, and give it five minutes each time. A Raspberry Pi 5 needs one time.
+- **It does not start at all.** The start program tries the new system three times and then takes the old one. It does not always restart by itself, so turn the power off and on, up to three times, and give it five minutes each time. A Raspberry Pi 5 needs one time.
 - **It starts, but the web page does not come.** Give it ten minutes, then use `ha os boot-slot other`. A keyboard and screen show what is wrong.
 - **Nothing helps.** Write the official image to the device and restore your backup.
 

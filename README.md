@@ -13,11 +13,11 @@ Power Pilot is based on the open source project Home Assistant. It is not affili
 ## Follow a new Home Assistant OS
 
 ```sh
-scripts/bump-upstream.sh 19.0        # writes the tag and its commit to upstream.env
+scripts/bump-upstream.sh 19.0        # writes the tag and its commit
 tests/run.sh                         # about a minute, needs Docker
 ```
 
-Commit, open a pull request, and wait for it to turn green: the build then ran for real, and a virtual machine moved from Home Assistant OS to the result and back. If upstream changed something we depend on, a step fails and names it. Change the version in `NOTICE` too.
+Commit, open a pull request, and wait for it to turn green: the build then ran for real, and a virtual machine moved from Home Assistant OS to the result and back. If upstream changed something we depend on, a step fails and names it.
 
 ## Release
 

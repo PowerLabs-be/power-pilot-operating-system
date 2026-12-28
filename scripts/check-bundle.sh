@@ -30,6 +30,8 @@ os_release() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "${tmp}/os-rele
 is ID "$(os_release ID)" haos
 is NAME "$(os_release NAME)" "Power Pilot OS"
 is VERSION_ID "$(os_release VERSION_ID)" "${version}"
+# The Supervisor takes the product and the version from here
+[[ "$(os_release CPE_NAME)" == cpe:2.3:o:*:haos:"${version}":* ]] || fail "CPE_NAME is '$(os_release CPE_NAME)'"
 is VARIANT_ID "$(os_release VARIANT_ID)" "${board}"
 [ -n "$(os_release SUPERVISOR_VERSION_URL)" ] || fail "SUPERVISOR_VERSION_URL is missing"
 [[ "${service}" == *symlink* ]] || fail "power-pilot-adopt is not enabled"
