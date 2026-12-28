@@ -1,5 +1,5 @@
 #!/bin/bash
-# Get the pinned Home Assistant OS source and add the Power Pilot settings.
+# Get the pinned Home Assistant OS source and add our fixes and settings.
 # Usage: scripts/prepare-upstream.sh <directory> [version suffix]
 #   version suffix: replaces upstream's, for example dev1767225600
 # Prints the resulting version as the last line.
@@ -20,7 +20,7 @@ anchor() {
 # ---- Source ------------------------------------------------------------------
 if [ ! -e "${dir}/.git" ]; then
     git init --quiet "${dir}"
-    git -C "${dir}" remote add origin "https://github.com/${UPSTREAM_REPO}"
+    git -C "${dir}" remote add origin "${UPSTREAM_URL:-https://github.com/${UPSTREAM_REPO}}"
 fi
 git -C "${dir}" cat-file -e "${UPSTREAM_SHA}^{commit}" 2> /dev/null \
     || git -C "${dir}" fetch --quiet --filter=blob:none origin "refs/tags/${UPSTREAM_TAG}:refs/tags/${UPSTREAM_TAG}"
@@ -29,6 +29,20 @@ actual=$(git -C "${dir}" rev-parse "refs/tags/${UPSTREAM_TAG}^{commit}")
 [ "${actual}" = "${UPSTREAM_SHA}" ] || fail "tag ${UPSTREAM_TAG} is ${actual}, upstream.env says ${UPSTREAM_SHA}"
 git -C "${dir}" checkout --quiet --force --detach "${UPSTREAM_SHA}"
 git -C "${dir}" submodule update --quiet --init --depth 1
+
+# ---- Our own fixes -----------------------------------------------------------
+while IFS= read -r fix; do
+    name="${fix##*/}"
+    [[ "${name}" == *.patch ]] || fail "${name} in fixes/ is not a .patch file"
+    # git skips a change in a submodule without a word
+    ! grep -qE '^diff --git a/buildroot[/ ]' "${fix}" \
+        || fail "${name} changes buildroot/, that is another repository. A change of a program or the kernel goes in power-pilot/patches/, see README.md"
+    grep -qE '^diff --git a/(buildroot-external/|scripts/|Dockerfile |Makefile )' "${fix}" \
+        || fail "${name} changes nothing that is used to build the system"
+    # --index: a file that a fix adds goes away with the next checkout
+    git -C "${dir}" apply --index "${fix}" || fail "${name} does not fit on ${UPSTREAM_TAG}. What to do: ./fixes.sh check"
+    echo "applied ${name}"
+done < <(find "${repo}/fixes" -type f ! -name config.sh ! -name '.*' | LC_ALL=C sort)
 
 # ---- Is upstream still what the additions were written for? ------------------
 anchor buildroot-external/meta 'HAOS_NAME="Home Assistant OS"'
