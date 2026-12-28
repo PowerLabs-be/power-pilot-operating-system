@@ -1,0 +1,74 @@
+#!/bin/bash
+# Get the pinned Home Assistant OS source and add the Power Pilot settings.
+# Usage: scripts/prepare-upstream.sh <directory> [version suffix]
+#   version suffix: replaces upstream's, for example dev1767225600
+# Prints the resulting version as the last line.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+dir="${1:?usage: $0 <directory> [version suffix]}"
+suffix="${2-}"
+# shellcheck source=../upstream.env
+. "${repo}/upstream.env"
+
+fail() { echo "ERROR: prepare-upstream.sh: $*" >&2; exit 1; }
+# anchor FILE LINE: LINE must be in FILE exactly once
+anchor() {
+    [ "$(grep -cxF -- "$2" "${dir}/$1")" = 1 ] || fail "'$2' is not (or not once) in $1, upstream changed it"
+}
+
+# ---- Source ------------------------------------------------------------------
+if [ ! -e "${dir}/.git" ]; then
+    git init --quiet "${dir}"
+    git -C "${dir}" remote add origin "https://github.com/${UPSTREAM_REPO}"
+fi
+git -C "${dir}" cat-file -e "${UPSTREAM_SHA}^{commit}" 2> /dev/null \
+    || git -C "${dir}" fetch --quiet --filter=blob:none origin "refs/tags/${UPSTREAM_TAG}:refs/tags/${UPSTREAM_TAG}"
+# A tag can be moved, a commit can't
+actual=$(git -C "${dir}" rev-parse "refs/tags/${UPSTREAM_TAG}^{commit}")
+[ "${actual}" = "${UPSTREAM_SHA}" ] || fail "tag ${UPSTREAM_TAG} is ${actual}, upstream.env says ${UPSTREAM_SHA}"
+git -C "${dir}" checkout --quiet --force --detach "${UPSTREAM_SHA}"
+git -C "${dir}" submodule update --quiet --init --depth 1
+
+# ---- Is upstream still what the additions were written for? ------------------
+anchor buildroot-external/meta 'HAOS_NAME="Home Assistant OS"'
+anchor buildroot-external/meta 'HAOS_ID="haos"'
+anchor buildroot-external/package/hassio/Config.in 'config BR2_PACKAGE_HASSIO_VERSION_URL'
+anchor buildroot-external/scripts/rauc.sh 'RAUC_KEYRING="${RAUC_KEYRING:-}"'
+# The texts that post-build.sh replaces, an hour and a half into the build
+anchor buildroot-external/scripts/post-build.sh '    echo "HOME_URL=https://www.home-assistant.io/"'
+for file in ha haos-cli ha-cli@.service; do
+    grep -qF 'Home Assistant CLI' "${dir}/buildroot-external/package/ha-cli/${file}" || fail "no 'Home Assistant CLI' in package/ha-cli/${file}"
+done
+grep -qF 'keyring = "${TARGET_DIR}/etc/rauc/keyring.pem"' "${dir}"/buildroot-external/genimage/image-raucb-*.cfg \
+    || fail "genimage no longer checks bundles against the target keyring, look at power-pilot/scripts/pre-image.sh"
+
+# ---- Settings ----------------------------------------------------------------
+meta="${dir}/buildroot-external/meta"
+cat "${repo}/power-pilot/meta.append" >> "${meta}"
+upstream_suffix=$(. "${meta}" && echo "${VERSION_SUFFIX}")
+if [ -n "${suffix}" ]; then
+    echo "VERSION_SUFFIX=\"${suffix}\"" >> "${meta}"
+elif [ -n "${RESPIN}" ]; then
+    [ -z "${upstream_suffix}" ] || fail "RESPIN can't be combined with upstream's ${UPSTREAM_TAG}"
+    echo "VERSION_SUFFIX=\"${RESPIN}\"" >> "${meta}"
+fi
+
+# The name shown when the OVA is imported. Anything else in there stays.
+ovf=buildroot-external/board/pc/ova/home-assistant.ovf
+anchor "${ovf}" '    <Name>Home Assistant</Name>'
+anchor "${ovf}" '      <Product>Home Assistant Operating System</Product>'
+anchor "${ovf}" '      <ProductUrl>https://www.home-assistant.io</ProductUrl>'
+url=$(. "${meta}" && echo "${PP_HOME_URL}")
+sed -e 's|>Home Assistant<|>Power Pilot<|; s|name="Home Assistant"|name="Power Pilot"|' \
+    -e 's|<Product>.*</Product>|<Product>Power Pilot OS</Product>|' \
+    -e "s|<ProductUrl>.*</ProductUrl>|<ProductUrl>${url}</ProductUrl>|" \
+    "${dir}/${ovf}" > "${dir}/${ovf}.new"
+mv "${dir}/${ovf}.new" "${dir}/${ovf}"
+! grep -n 'Home Assistant' "${dir}/${ovf}" || fail "${ovf} still carries the old name"
+
+(
+    . "${meta}"
+    . "${dir}/buildroot-external/scripts/name.sh"
+    haos_version
+)

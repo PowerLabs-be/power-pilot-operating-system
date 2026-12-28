@@ -1,0 +1,18 @@
+Power Pilot OS
+Copyright 2026 Power Labs
+
+Based on Home Assistant Operating System 19.0.rc1 by The Home Assistant Authors
+(https://github.com/home-assistant/operating-system), licensed under the Apache
+License 2.0, see LICENSE. The exact version of each build is in upstream.env.
+
+Modified by Power Labs: name and texts, the update source, the certificate that
+updates are checked with, and a service that takes over the data of an existing
+Home Assistant OS. All changes are in the directory power-pilot and in
+scripts/prepare-upstream.sh of this repository.
+
+Power Pilot is not affiliated with or endorsed by the Open Home Foundation or
+Nabu Casa. Home Assistant is a trademark of its owner.
+
+The images contain Linux and many other programs under their own licences,
+including the GPL. Their exact sources are named by Buildroot, at the commit of
+the submodule "buildroot" of the upstream version above.

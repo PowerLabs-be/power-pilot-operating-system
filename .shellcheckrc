@@ -1,0 +1,6 @@
+external-sources=true
+source-path=SCRIPTDIR
+# Files of a prepared upstream tree are not here
+disable=SC1090,SC1091
+# jq programs and commands for eval in single quotes
+disable=SC2016

@@ -1,0 +1,9 @@
+[
+  { "id": "ova", "defconfig": "ova", "machine": "qemux86-64", "arch": "amd64" },
+  { "id": "generic-x86-64", "defconfig": "generic_x86_64", "machine": "generic-x86-64", "arch": "amd64" },
+  { "id": "generic-aarch64", "defconfig": "generic_aarch64", "machine": "qemuarm-64", "arch": "aarch64" },
+  { "id": "rpi4-64", "defconfig": "rpi4_64", "machine": "raspberrypi4-64", "arch": "aarch64" },
+  { "id": "rpi5-64", "defconfig": "rpi5_64", "machine": "raspberrypi5-64", "arch": "aarch64" },
+  { "id": "green", "defconfig": "green", "machine": "green", "arch": "aarch64" },
+  { "id": "yellow", "defconfig": "yellow", "machine": "yellow", "arch": "aarch64" }
+]

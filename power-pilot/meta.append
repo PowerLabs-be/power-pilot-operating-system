@@ -1,0 +1,16 @@
+
+# --- Power Pilot (appended by scripts/prepare-upstream.sh, later lines win) ---
+# HAOS_ID stays "haos": the bundle's "compatible", the Pi 5 hook and the
+# Supervisor depend on it, and it makes an update from Home Assistant OS possible.
+HAOS_NAME="Power Pilot OS"
+PP_HOME_URL="https://github.com/PowerLabs-be/power-pilot-operating-system"
+
+# Made by scripts/prepare-signing.sh. The device trusts keyring.pem and nothing
+# else, so no bundle of anyone else can be installed. The key is a throwaway one,
+# scripts/sign-bundle.sh puts the real signature on afterwards. With upstream's
+# default names a missing key would be generated silently, with any other name
+# the build stops.
+RAUC_KEYRING="/signing/keyring.pem"
+RAUC_INTERMEDIATE=""
+RAUC_KEY="/signing/key.pem"
+RAUC_CERT="/signing/cert.pem"

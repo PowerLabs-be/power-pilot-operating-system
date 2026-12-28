@@ -1,0 +1,18 @@
+[Unit]
+Description=Power Pilot takeover of a Home Assistant OS data partition
+Requires=docker.service
+Wants=network-online.target
+# haos-supervisor waits for the same targets, so this adds no waiting time
+After=docker.service network-online.target time-sync.target
+Before=haos-supervisor.service
+RequiresMountsFor=/mnt/data
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+# Only the first start after a migration can need the network
+TimeoutStartSec=15min
+ExecStart=/usr/libexec/power-pilot-adopt
+
+[Install]
+WantedBy=multi-user.target

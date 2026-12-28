@@ -1,0 +1,7 @@
+.DS_Store
+# Private keys never belong here
+*.key
+key.pem
+/signing/
+/os/
+__pycache__/

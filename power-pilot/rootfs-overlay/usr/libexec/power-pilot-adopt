@@ -1,0 +1,121 @@
+#!/bin/sh
+# shellcheck disable=SC1091
+# ==============================================================================
+# Runs before the Supervisor on every start. On a data partition that comes from
+# Home Assistant OS it does two things, on any other it does nothing:
+#
+#  1. Replace a Supervisor that is too old for Power Pilot.
+#  2. Point the Supervisor's update file to the Power Pilot images. It then
+#     fetches our version file and switches Core to our image, same version.
+#
+# Everything is decided from local files. The network is only used when the
+# Supervisor has to be replaced and no usable one is on the device yet.
+# If something fails, nothing is changed and the next start tries again.
+# homeassistant.json is never written: a Core image the user chose stays.
+# ==============================================================================
+set -eu
+# A failing curl must not look like an empty version file
+# shellcheck disable=SC3040
+set -o pipefail
+
+# First Supervisor that reads SUPERVISOR_VERSION_URL (supervisor#7611). Older
+# ones follow the Home Assistant version file and put back their Core image.
+MIN_SUPERVISOR="2026.12.5.dev1601"
+
+ROOT="${PP_ROOT:-}" # only set by the tests
+. "${ROOT}/etc/os-release"
+SEED="${ROOT}/usr/lib/power-pilot/seed.json" # written by post-build.sh
+DATA="${ROOT}/mnt/data/supervisor"
+UPDATER="${DATA}/updater.json"
+
+log() { echo "[power-pilot-adopt] $*"; }
+
+# vercmp A lt|ge B. False when a version can't be read, such as "latest".
+# The jq on the device has no regular expressions.
+vercmp() {
+    jq -en --arg a "$1" --arg op "$2" --arg b "$3" '
+        def key: split(".")
+            | [(.[0], .[1], .[2] | tonumber),
+               (.[3] // "" | if . == "" then [1, 0]
+                             elif startswith("dev") then [0, (ltrimstr("dev") | tonumber)]
+                             else [2, tonumber] end)];
+        ($a | key) as $a | ($b | key) as $b
+        | if $op == "lt" then $a < $b else $a >= $b end' > /dev/null 2>&1
+}
+
+channel() {
+    c=$(jq -r '.channel // "stable"' "${UPDATER}" 2> /dev/null) || c=stable
+    case "$c" in beta | dev) echo "$c" ;; *) echo stable ;; esac
+}
+
+# A usable Supervisor that is already on the device (pp-migrate.sh downloads one)
+local_supervisor() {
+    docker images --format '{{.Tag}}' "${SUPERVISOR_IMAGE}" | while read -r tag; do
+        if vercmp "$tag" ge "${MIN_SUPERVISOR}"; then
+            echo "$tag"
+            break
+        fi
+    done
+}
+
+# The version our version file names, or else the one this OS was built with
+wanted_supervisor() {
+    url=$(printf '%s' "${SUPERVISOR_VERSION_URL}" | sed "s/{channel}/$(channel)/g")
+    v=$(curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --max-time 15 "$url" \
+        | jq -er .supervisor) || v=""
+    vercmp "$v" ge "${MIN_SUPERVISOR}" || v=$(jq -er .supervisor "${SEED}")
+    echo "$v"
+}
+
+# Called with "||", which switches off "set -e", so every step checks itself
+replace_old_supervisor() {
+    have=$(docker images --format '{{.ID}}' "${SUPERVISOR_IMAGE}:latest") || return 1
+    # No image at all: haos-supervisor downloads one
+    [ -n "$have" ] || return 0
+    have=$(docker inspect --format '{{index .Config.Labels "io.hass.version"}}' "${SUPERVISOR_IMAGE}:latest") || return 1
+    vercmp "$have" lt "${MIN_SUPERVISOR}" || return 0
+
+    want=$(local_supervisor) || true
+    if [ -z "$want" ]; then
+        want=$(wanted_supervisor) || return 1
+        log "Supervisor ${have} is too old for Power Pilot, downloading ${want}"
+        docker pull --quiet "${SUPERVISOR_IMAGE}:${want}" || return 1
+    fi
+    # haos-supervisor sees the new image and recreates the container
+    docker tag "${SUPERVISOR_IMAGE}:${want}" "${SUPERVISOR_IMAGE}:latest" || return 1
+    log "Supervisor ${have} replaced by ${want}"
+}
+
+adopt_updater() {
+    [ -f "${UPDATER}" ] || return 0
+    core=$(jq -r '.image.homeassistant // ""' "${UPDATER}") || {
+        log "updater.json can't be read, leaving it to the Supervisor"
+        return 0
+    }
+    [ "$core" != "$(jq -r .image.homeassistant "${SEED}")" ] || return 0
+    case "$core" in
+        "" | ghcr.io/home-assistant/* | homeassistant/*) ;;
+        *) return 0 ;; # already ours, under a newer name from the version file
+    esac
+
+    # Without version numbers the Supervisor fetches the version file before it
+    # looks at Core, instead of somewhere in the next 24 hours.
+    [ -f "${UPDATER}.haos" ] || cp -p "${UPDATER}" "${UPDATER}.haos"
+    cp -p "${UPDATER}" "${UPDATER}.tmp"
+    jq --slurpfile seed "${SEED}" \
+        '{channel, auto_update, image: $seed[0].image} | with_entries(select(.value != null))' \
+        "${UPDATER}" > "${UPDATER}.tmp"
+    mv "${UPDATER}.tmp" "${UPDATER}"
+    log "updater.json now names the Power Pilot images"
+
+    if [ "$(jq -r '.override_image // false' "${DATA}/homeassistant.json" 2> /dev/null)" = true ]; then
+        log "A Core image was chosen by hand (override_image), it is not replaced"
+    fi
+}
+
+# The old Supervisor must be gone first: it would write the old names back
+replace_old_supervisor || {
+    log "The Supervisor could not be replaced, trying again at the next start"
+    exit 1
+}
+adopt_updater
