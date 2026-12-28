@@ -1,6 +1,7 @@
 # Moves a real Home Assistant OS to Power Pilot OS in a virtual machine (KVM) and
-# back. Runs in every build, and every week with the last release, because Home
-# Assistant changes too.
+# back. Runs in every build, from fixed versions: a release must not wait until we
+# have what Home Assistant offers that day. Also runs every week with our last
+# release and the newest Home Assistant OS. When that fails, people can't move now.
 name: Migration test
 
 on:
@@ -27,14 +28,18 @@ defaults:
 
 jobs:
   migrate:
-    name: From Home Assistant OS ${{ matrix.from }}
+    name: From Home Assistant OS ${{ inputs.version == '' && matrix.weekly || matrix.from }}
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        # The oldest version pp-migrate.sh accepts, and what people run today
-        from: ["18.3", latest]
+        include:
+          # The oldest version pp-migrate.sh accepts
+          - from: "18.3"
+          # Raise it now and then, but never above the version in upstream.env
+          - from: "18.4"
+            weekly: newest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,9 +71,9 @@ jobs:
 
       - name: Get Home Assistant OS and our version file
         env:
-          FROM: ${{ matrix.from }}
+          FROM: ${{ inputs.version == '' && matrix.weekly || matrix.from }}
         run: |
-          [ "$FROM" != latest ] || FROM=$(curl -fsSL https://version.home-assistant.io/stable.json | jq -er .hassos.ova)
+          [ "$FROM" != newest ] || FROM=$(curl -fsSL https://version.home-assistant.io/stable.json | jq -er .hassos.ova)
           curl -fsSL --retry 3 "https://github.com/home-assistant/operating-system/releases/download/$FROM/haos_ova-$FROM.qcow2.xz" | xz -d > haos.qcow2
 
           bundle=$(echo image/haos_ova-*.raucb)

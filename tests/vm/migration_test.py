@@ -30,6 +30,7 @@ REPO = Path(__file__).resolve().parents[2]
 HOST = "10.0.2.2"  # this computer, seen from the guest
 SENSOR = "sensor.power_pilot_migration_test"
 APP = "local_migration_test"
+CONFIG = "/mnt/data/supervisor/homeassistant"  # the folder /config of Core
 # A small public image that keeps running; the app store itself is not needed
 APP_CONFIG = """
 name: Migration test
@@ -175,6 +176,27 @@ class Guest:
         """Return /etc/os-release."""
         lines = self.run("cat /etc/os-release").splitlines()
         return {k: v.strip('"') for k, _, v in (line.partition("=") for line in lines)}
+
+    def first_core(self, version):
+        """Let the Supervisor install this Core, not the newest of today.
+
+        It downloads the version in its own file again when that is missing.
+        """
+
+        def newest():
+            supervisor = self.ha("supervisor info")
+            return supervisor["version_latest"] and not supervisor["update_available"]
+
+        wait_for("newest Supervisor", newest, 1200)
+        log(f"installing Core {version}")
+        self.run("systemctl stop haos-supervisor", timeout=500)
+        self.run(
+            # Its own Core may be there already, or half of it
+            f"docker rm -f homeassistant; rm -rf {CONFIG} && mkdir {CONFIG} && "
+            "cd /mnt/data/supervisor && "
+            f"jq 'del(.refresh_token) | .version = \"{version}\"' homeassistant.json > new.json && "
+            "mv new.json homeassistant.json && systemctl start haos-supervisor"
+        )
 
     def core_url(self, core):
         """Return the address of Core on this computer."""
@@ -334,6 +356,8 @@ def main():
     os.link(args.bundle, www / args.bundle.name)
     shutil.copy(args.ca, www / "power-pilot-os-ca.pem")
     shutil.copy(args.version_file, www / "stable.json")
+    # Not our own list: this test is about the OS, and the first Core below can be on it
+    (www / "power-pilot.json").write_text('{"withdrawn": {"core": [], "os": []}}')
     shutil.copy(REPO / "migrate" / "pp-migrate.sh", www)
     serve(www, args.http_port)
     fingerprint = (
@@ -353,15 +377,14 @@ def main():
         release = guest.os_release()
         check(f"runs {release['PRETTY_NAME']}", release["NAME"] == "Home Assistant OS")
         trust(guest)
+        # Home Assistant may be ahead of us. A user then has to wait, and
+        # pp-migrate.sh says so. A release of ours must not wait for that, so
+        # start with our version. Home Assistant has no fourth number.
+        ours = versions["homeassistant"][release["SUPERVISOR_MACHINE"]]
+        ours = ".".join(ours.split(".")[:3])
+        guest.first_core(ours)
         state = guest.wait_ready(1200)
         log(f"Core {state['core']['version']}, Supervisor {state['supervisor']['version']}")
-        # Home Assistant may be some hours ahead of us. A user then has to wait,
-        # and pp-migrate.sh says so. For the test, start from the version we have.
-        ours = versions["homeassistant"][release["SUPERVISOR_MACHINE"]]
-        if state["core"]["version"] != ours:
-            log(f"installing Core {ours}, the version in our version file")
-            guest.run(f"ha core update --version {ours} --no-progress", timeout=1200)
-            state = guest.wait_ready()
         core = Core(guest.core_url(state["core"]))
         installed = state["core"]["version"]
         check(f"starts with Core {ours}", installed == ours, installed)
