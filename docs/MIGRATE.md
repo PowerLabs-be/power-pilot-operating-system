@@ -56,6 +56,8 @@ Use this command. Don't pull the plug and don't use the power button: a Raspberr
 
 Open the same address as before and log in as before. In Settings, System, Repairs, menu, System information you now see Power Pilot OS. The version of Core is the same; updates come from Power Pilot from now on.
 
+Do you still see the name Home Assistant? Then the device had no internet during the start. Your home works, it only uses the old Core. Restart once more when the connection is back: `ha host reboot`.
+
 Remove the script: `rm /mnt/data/pp-migrate.sh`.
 
 Something wrong? [Go back to Home Assistant OS](WAY-BACK.md), your data stays.
