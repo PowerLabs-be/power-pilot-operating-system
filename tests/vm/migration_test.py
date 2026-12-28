@@ -5,7 +5,8 @@ Boots an official image, sets it up like a user would, runs pp-migrate.sh,
 restarts and checks that everything is still there. Then goes back to Home
 Assistant OS and forward again. Needs QEMU with KVM (Linux) or HVF (macOS), ssh
 and internet. Only standard Python. The guest uses QEMU's user network: it can
-reach out, and nothing but this script can reach in.
+reach the internet, and nothing but this script can reach in. lan_filter.py keeps
+it away from the devices in the network of this computer.
 """
 
 import argparse
@@ -22,6 +23,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import lan_filter
 
 REPO = Path(__file__).resolve().parents[2]
 HOST = "10.0.2.2"  # this computer, seen from the guest
@@ -115,15 +118,23 @@ class Guest:
             "-device", "virtio-blk-pci,drive=disk,bootindex=0",
             "-drive", f"if=none,id=config,format=raw,read-only=on,file.driver=vvfat,file.dir={self.work}/config,file.label=CONFIG",
             "-device", "virtio-blk-pci,drive=config",
-            "-nic", "user,model=virtio-net-pci"
+            "-nic", "user,id=net0,ipv6=off,model=virtio-net-pci"
             f",hostfwd=tcp:127.0.0.1:{self.args.ssh_port}-:22222"
             # Core listens on 80 on a new system, on 8123 on an older one
             f",hostfwd=tcp:127.0.0.1:{self.args.web_port}-:80"
             f",hostfwd=tcp:127.0.0.1:{self.args.web_port + 1}-:8123",
         ]  # fmt: skip
+        ports = (self.args.web_port + 2, self.args.web_port + 3)
+        command += lan_filter.options(*ports)
         self.process = subprocess.Popen(
             command, stdout=(self.work / "qemu.log").open("ab"), stderr=subprocess.STDOUT
         )
+        # The ports of this computer the guest needs: our files, and the registry
+        host_ports = {self.args.http_port}
+        address, _, port = (self.args.insecure_registry or "").partition(":")
+        if address == HOST and port:
+            host_ports.add(int(port))
+        self.dropped = lan_filter.start(*ports, host_ports, self.process.kill)
 
     def stop(self):
         """Power off without asking."""
@@ -136,7 +147,10 @@ class Guest:
         if self.process.poll() is not None:
             raise SystemExit(f"FAILED: QEMU stopped, see {self.work}/qemu.log")
         result = subprocess.run(
-            ["ssh", "-p", str(self.args.ssh_port), "-i", str(self.key)]
+            # Without the settings and keys of the user: with "AddKeysToAgent" every
+            # run would leave its key behind, until the guest refuses that many keys
+            ["ssh", "-F", "/dev/null", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes"]
+            + ["-p", str(self.args.ssh_port), "-i", str(self.key)]
             + ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
             + ["-o", "LogLevel=ERROR", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
             + ["root@127.0.0.1", command],
@@ -340,9 +354,17 @@ def main():
         check(f"runs {release['PRETTY_NAME']}", release["NAME"] == "Home Assistant OS")
         trust(guest)
         state = guest.wait_ready(1200)
+        log(f"Core {state['core']['version']}, Supervisor {state['supervisor']['version']}")
+        # Home Assistant may be some hours ahead of us. A user then has to wait,
+        # and pp-migrate.sh says so. For the test, start from the version we have.
+        ours = versions["homeassistant"][release["SUPERVISOR_MACHINE"]]
+        if state["core"]["version"] != ours:
+            log(f"installing Core {ours}, the version in our version file")
+            guest.run(f"ha core update --version {ours} --no-progress", timeout=1200)
+            state = guest.wait_ready()
         core = Core(guest.core_url(state["core"]))
         installed = state["core"]["version"]
-        log(f"Core {installed}, Supervisor {state['supervisor']['version']}")
+        check(f"starts with Core {ours}", installed == ours, installed)
 
         since = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() - 60))
         core.onboard()
@@ -443,6 +465,8 @@ def main():
 
         guest.reboot("ha os boot-slot other")
         is_power_pilot(first=False)
+        kept = ", ".join(f"{name} ({count}x)" for name, count in guest.dropped.most_common(8))
+        log(f"kept inside the virtual machine: {kept}")
         log("ALL PASSED")
         if args.keep:
             print(f"ssh -p {args.ssh_port} -i {guest.key} root@127.0.0.1")
