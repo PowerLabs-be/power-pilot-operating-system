@@ -64,7 +64,9 @@ upstream_suffix=$(. "${meta}" && echo "${VERSION_SUFFIX}")
 if [ -n "${suffix}" ]; then
     echo "VERSION_SUFFIX=\"${suffix}\"" >> "${meta}"
 elif [ -n "${RESPIN}" ]; then
-    [ -z "${upstream_suffix}" ] || fail "RESPIN can't be combined with upstream's ${UPSTREAM_TAG}"
+    [[ "${RESPIN}" =~ ^[1-9][0-9]?$ ]] || fail "RESPIN is '${RESPIN}', it must be 1 to 99"
+    # The Supervisor can't read 19.0.rc1.1, and says 19.0.rc1.post1 is newer than 19.0
+    [ -z "${upstream_suffix}" ] || RESPIN="${upstream_suffix}$(printf '%02d' "${RESPIN}")"
     echo "VERSION_SUFFIX=\"${RESPIN}\"" >> "${meta}"
 fi
 

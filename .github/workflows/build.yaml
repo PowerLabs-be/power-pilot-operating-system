@@ -107,12 +107,16 @@ jobs:
           VERSION: ${{ steps.source.outputs.version }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "$VERSION" ]; then
             echo "::error::Tag $REF_NAME, but upstream.env makes version $VERSION"; exit 1
           fi
-          if [ "$REF_TYPE" = branch ] && git rev-parse --quiet --verify "refs/tags/$VERSION" > /dev/null; then
-            echo "::error::$VERSION exists already. Set RESPIN in upstream.env."; exit 1
+          . ./upstream.env
+          if { [ "$REF_TYPE" = branch ] && git rev-parse --quiet --verify "refs/tags/$VERSION"; } \
+            || gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json url; then
+            echo "::error::$VERSION exists already, and a published version never changes. For another build of Home Assistant OS $UPSTREAM_TAG, for example with a new fix, set RESPIN=$((${RESPIN:-0} + 1)) in upstream.env."
+            exit 1
           fi
           keyring=power-pilot/pki/keyring.pem
           [ -f "$keyring" ] || { echo "::error::$keyring is missing, see pki/README.md"; exit 1; }
@@ -326,6 +330,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Also finds the draft of a run that stopped halfway
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json url,isDraft; then
+            echo "::error::There is a release $VERSION already. If it is a draft, delete it and run this job again. If not, set RESPIN in upstream.env."
+            exit 1
+          fi
           options=()
           [[ "$VERSION" != *rc* ]] || options+=(--prerelease)
           # Draft first: nobody sees a release without its files
