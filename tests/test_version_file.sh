@@ -33,5 +33,6 @@ published; version_file '.supervisor = "2026.12.4"'; stops "Supervisor that igno
 published; version_file 'del(.homeassistant["qemuarm-64"])'; stops "no Core for a machine" "no Core version for qemuarm-64"
 published; version_file '.channel = "beta"'; stops "wrong channel" "stable channel"
 published; rm "$STUB/www/stable.json"; stops "no file" "downloaded"
+published; edit "$STUB/www/power-pilot.json" 'del(.withdrawn.core)'; stops "no list of withdrawn versions" "no list of withdrawn"
 
 finish

@@ -28,6 +28,8 @@ Commit, open a pull request, and wait for it to turn green: the build then ran f
 3. Every board is built and the migration is tested. Then GitHub asks you to approve the last job, which signs and publishes.
 4. Put the new OS version in the version file. Only then do devices see it.
 
+Is a version bad? Withdraw it in the version file, its README says how. `pp-migrate.sh` then refuses it too.
+
 Version numbers are upstream's. To build the same upstream version again, for example with a new fix, set `RESPIN=1` in `upstream.env`, the next time 2, and so on. 19.0 becomes 19.0.1. A release candidate gets two more digits: 19.0.rc1 becomes 19.0.rc101. A published version never changes: without a new number the release stops at the start and says so.
 
 ## Our own fixes

@@ -120,7 +120,13 @@ case "$core" in
     "" | landingpage) problem "Home Assistant is not installed yet, finish the installation first"; core="" ;;
 esac
 
-core_image="" supervisor_ref=""
+# is_withdrawn core|os VERSION: did we take it back? The version file no longer
+# names it, but this script installs the versions it was told, not the newest.
+is_withdrawn() {
+    printf '%s' "$withdrawn" | jq -e --arg part "$1" --arg v "$2" 'any(.[$part][]; . == $v)' > /dev/null
+}
+
+core_image="" supervisor_ref="" withdrawn=""
 if versions=$(curl -fsSL --retry 3 --retry-all-errors --max-time 30 "${VERSION_URL}"); then
     field() { printf '%s' "$versions" | jq -r --arg m "${SUPERVISOR_MACHINE}" --arg b "${VARIANT_ID}" "$1 // \"\"" 2> /dev/null || true; }
 
@@ -133,10 +139,17 @@ if versions=$(curl -fsSL --retry 3 --retry-all-errors --max-time 30 "${VERSION_U
         problem "Power Pilot does not support ${VARIANT_ID} (${SUPERVISOR_MACHINE}) yet"
     fi
 
+    withdrawn=$(curl -fsSL --retry 3 --retry-all-errors --max-time 30 "${VERSION_URL%/*}/power-pilot.json" \
+        | jq -ce '.withdrawn | select(all(.core, .os; type == "array"))' 2> /dev/null) \
+        || problem "the list of withdrawn versions can't be read. Try again later."
+    ! is_withdrawn os "${NEW_VERSION}" || problem "Power Pilot OS ${NEW_VERSION} was withdrawn because of a problem. Use pp-migrate.sh from a newer release."
+
     core_image=$(field .images.core | sed "s/{machine}/${SUPERVISOR_MACHINE}/")
     if [ -n "$core" ] && [ -n "$latest" ]; then
         if ! vercmp "$latest" ge "$core"; then
             problem "Core ${core} is newer than Power Pilot Core ${latest}. Wait for a newer Power Pilot Core, never go back."
+        elif is_withdrawn core "$core"; then
+            problem "Power Pilot Core ${core} was withdrawn because of a problem. Update Home Assistant to a newer version first, or wait for one."
         elif published "${core_image}:${core}"; then
             ok "Core ${core} exists as Power Pilot Core"
         else

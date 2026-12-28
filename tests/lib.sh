@@ -31,6 +31,7 @@ device() {
     cp "$HERE/data/updater.haos.json" "$DATA/updater.json"
     cp "$HERE/data/homeassistant.json" "$DATA/homeassistant.json"
     cp "$HERE/data/version.json" "$STUB/www/stable.json"
+    echo '{"withdrawn": {"core": ["2026.12.2"], "os": ["18.9"], "supervisor": []}}' > "$STUB/www/power-pilot.json"
     echo "$SUP latest 2026.12.4 amd64" > "$STUB/local"
     cat > "$STUB/registry" << EOF
 $SUP 2026.12.4 2026.12.4 amd64

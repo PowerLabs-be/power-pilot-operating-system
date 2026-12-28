@@ -23,6 +23,10 @@ case "$(field .images.supervisor)" in
     *) problem "the Supervisor image must be the official one or ours, not '$(field .images.supervisor)'" ;;
 esac
 
+# pp-migrate.sh reads there which versions we took back
+curl -fsSL --retry 3 "${url%/*}/power-pilot.json" | jq -e 'all(.withdrawn.core, .withdrawn.os; type == "array")' > /dev/null \
+    || problem "power-pilot.json next to it has no list of withdrawn Core and OS versions"
+
 for board in "$@"; do
     machine=$(jq -r --arg b "${board}" '.[] | select(.id == $b) | .machine' "${repo}/boards.json")
     arch=$(jq -r --arg b "${board}" '.[] | select(.id == $b) | .arch' "${repo}/boards.json")

@@ -19,6 +19,7 @@ haos_device() {
 }
 os_release() { sed "s|^$1=.*|$1=$2|" "$PP_ROOT/etc/os-release" > "$TMP/o" && mv "$TMP/o" "$PP_ROOT/etc/os-release"; }
 version_file() { edit "$STUB/www/stable.json" "$1"; }
+our_file() { edit "$STUB/www/power-pilot.json" "$1"; }
 run() { rc=0; "$TEST_SH" "$MIGRATE" "$@" > "$OUT" 2>&1 < /dev/null || rc=$?; }
 answer() { rc=0; echo "$1" | "$TEST_SH" "$MIGRATE" > "$OUT" 2>&1 || rc=$?; }
 untouched() { never "rauc install" && never "mount" && never "docker pull"; }
@@ -49,6 +50,11 @@ haos_device; edit "$DATA/homeassistant.json" '.version = "landingpage"'; stops "
 haos_device; grep -v powerlabs "$STUB/registry" > "$TMP/r"; mv "$TMP/r" "$STUB/registry"; stops "Core version not published" "2026.12.3 is not published"
 haos_device; edit "$DATA/homeassistant.json" '.version = "2026.12.4"'; stops "Core newer than ours" "never go back"
 haos_device; edit "$DATA/homeassistant.json" '.version = "2026.12.1"'; stops "Core older and not published" "Update Home Assistant to 2026.12.3 first"
+haos_device; our_file '.withdrawn.core += ["2026.12.3"]'; version_file '.homeassistant["qemux86-64"] = "2026.12.3.1"'; stops "Core that was withdrawn, there is a repaired one" "Core 2026.12.3 was withdrawn"
+haos_device; our_file '.withdrawn.os += ["19.0"]'; stops "Power Pilot OS that was withdrawn" "OS 19.0 was withdrawn"
+haos_device; our_file 'del(.withdrawn.core)'; stops "no list of withdrawn Core versions" "withdrawn versions can"
+haos_device; echo "<html>" > "$STUB/www/power-pilot.json"; stops "list of withdrawn versions is no JSON" "withdrawn versions can"
+haos_device; rm "$STUB/www/power-pilot.json"; stops "no list of withdrawn versions" "withdrawn versions can"
 haos_device; version_file 'del(.homeassistant["qemux86-64"])'; stops "version file without this machine" "does not support ova"
 haos_device; version_file 'del(.hassos.ova)'; stops "version file without this board" "does not support ova"
 haos_device; version_file '.supervisor = "2026.12.4"'; stops "version file with an old Supervisor" "2026.12.5.dev1601 or newer is needed"
