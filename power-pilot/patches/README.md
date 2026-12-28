@@ -1,0 +1,1 @@
+Our own patches for the kernel and for programs in the system: `linux/*.patch`, `<name of the Buildroot package>/*.patch`. They come after those of Home Assistant OS. How to make one: [Our own fixes](../../README.md#our-own-fixes).

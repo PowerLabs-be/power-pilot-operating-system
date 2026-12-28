@@ -73,6 +73,15 @@ vercmp "${supervisor}" ge "${MIN_SUPERVISOR:?}" \
 jq -e '.image.homeassistant | startswith("ghcr.io/home-assistant/") | not' "${T}/usr/lib/power-pilot/seed.json" > /dev/null \
     || fail "our version file names the Home Assistant Core image"
 
+# Upstream's post-build.sh cleans up: usr/lib/modules-load.d, etc/init.d, some firmware
+for overlay in $(setting BR2_ROOTFS_OVERLAY); do
+    [[ "${overlay}" == '$(BR2_EXTERNAL_POWERPILOT_PATH)'/* ]] || continue
+    overlay="${BR2_EXTERNAL_POWERPILOT_PATH}/${overlay#*/}"
+    while IFS= read -r file; do
+        cmp -s "${overlay}/${file}" "${T}/${file}" || fail "${file} of ${overlay} is gone or changed, choose another place for it"
+    done < <(cd "${overlay}" && find . -type f)
+done
+
 grep -qF "Welcome to the Power Pilot command line interface." "${T}/usr/libexec/ha" || fail "the CLI still has the old banner"
 grep -qxF "$(setting BR2_TARGET_GENERIC_ISSUE)" "${T}/etc/issue" || fail "/etc/issue is not ours"
 if grep -HnE 'Home Assistant|home-assistant\.io' "${OS_RELEASE}" "${T}/etc/issue" "${T}/usr/sbin/haos-cli" "${T}/usr/bin/ha"; then

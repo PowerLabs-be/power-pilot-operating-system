@@ -44,7 +44,7 @@ jobs:
   check:
     name: Check
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 60
     outputs:
       release: ${{ steps.plan.outputs.release }}
       boards: ${{ steps.plan.outputs.boards }}
@@ -123,11 +123,16 @@ jobs:
           openssl x509 -in "$keyring" -noout -checkend $((760 * 86400)) \
             || { echo "::error::The root certificate ends within 760 days"; exit 1; }
 
-      - name: Check the settings of every board
+      - name: Check our own fixes
+        run: ./fixes.sh check
+
+      - name: Check the settings and patches of every board
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libncurses-dev
-          tests/test_config.sh os
+          tests/test_cli.sh os
+          PP_SIGNING=$(mktemp -d) scripts/builder.sh os /pp/tests/test_config.sh
+
+      - name: Try to add a fix
+        run: tests/test_fixes.sh os
 
       - name: Check the version file and its images
         env:
