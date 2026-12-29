@@ -8,7 +8,7 @@ Never go back to an *older Core*. The database and the settings of a newer Core 
 
 ### A Core version with four numbers
 
-Look in Settings, System, Repairs, menu, System information. A version such as 2026.12.4.1 is a repair by Power Pilot, and Home Assistant does not have it. Going back then installs the newest Core of Home Assistant, which can be a much newer one. Your data stays, but make a [full backup](MIGRATE.md#1-make-a-backup-and-take-it-off-the-device) first.
+Look in Settings, System, Repairs, menu, System information. A version such as 2026.12.4.1 is a repair by Power Pilot, and Home Assistant does not have it. Going back then installs the newest Core of Home Assistant, which can be a much newer one. Your data stays, but make a [full backup](MIGRATE.md#1-make-a-backup-and-take-it-off-the-device) first. During the download the web page looks like that of a new device. Wait and don't do anything, your home comes back by itself.
 
 ## Soon after the migration
 
