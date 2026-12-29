@@ -52,6 +52,8 @@ haos_device; edit "$DATA/homeassistant.json" '.version = "2026.12.4"'; stops "Co
 haos_device; edit "$DATA/homeassistant.json" '.version = "2026.12.1"'; stops "Core older and not published" "Update Home Assistant to 2026.12.3 first"
 haos_device; our_file '.withdrawn.core += ["2026.12.3"]'; version_file '.homeassistant["qemux86-64"] = "2026.12.3.1"'; stops "Core that was withdrawn, there is a repaired one" "Core 2026.12.3 was withdrawn"
 haos_device; our_file '.withdrawn.os += ["19.0"]'; stops "Power Pilot OS that was withdrawn" "OS 19.0 was withdrawn"
+haos_device; version_file '.hassos.ova = "18.9"'; stops "Power Pilot OS that is not on stable yet" "of release 18.9"
+haos_device; version_file '.hassos.ova = "19.1"'; stops "script of an older release" "of release 19.1"
 haos_device; our_file 'del(.withdrawn.core)'; stops "no list of withdrawn Core versions" "withdrawn versions can"
 haos_device; echo "<html>" > "$STUB/www/power-pilot.json"; stops "list of withdrawn versions is no JSON" "withdrawn versions can"
 haos_device; rm "$STUB/www/power-pilot.json"; stops "no list of withdrawn versions" "withdrawn versions can"

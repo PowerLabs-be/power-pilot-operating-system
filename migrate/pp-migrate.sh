@@ -133,7 +133,8 @@ if versions=$(curl -fsSL --retry 3 --retry-all-errors --max-time 30 "${VERSION_U
     # A file without this machine is refused as a whole: no update ever again
     [ "$(field .channel)" = stable ] || problem "the Power Pilot version file is damaged or not for the stable channel"
     latest=$(field '.homeassistant[$m]')
-    if [ -n "$latest" ] && [ -n "$(field '.hassos[$b]')" ]; then
+    offered=$(field '.hassos[$b]')
+    if [ -n "$latest" ] && [ -n "$offered" ]; then
         ok "Power Pilot supports ${VARIANT_ID} (${SUPERVISOR_MACHINE})"
     else
         problem "Power Pilot does not support ${VARIANT_ID} (${SUPERVISOR_MACHINE}) yet"
@@ -142,7 +143,12 @@ if versions=$(curl -fsSL --retry 3 --retry-all-errors --max-time 30 "${VERSION_U
     withdrawn=$(curl -fsSL --retry 3 --retry-all-errors --max-time 30 "${VERSION_URL%/*}/power-pilot.json" \
         | jq -ce '.withdrawn | select(all(.core, .os; type == "array"))' 2> /dev/null) \
         || problem "the list of withdrawn versions can't be read. Try again later."
-    ! is_withdrawn os "${NEW_VERSION}" || problem "Power Pilot OS ${NEW_VERSION} was withdrawn because of a problem. Use pp-migrate.sh from a newer release."
+    if is_withdrawn os "${NEW_VERSION}"; then
+        problem "Power Pilot OS ${NEW_VERSION} was withdrawn because of a problem. Use pp-migrate.sh of release ${offered:-a later version}."
+    elif [ -n "$offered" ] && [ "$offered" != "${NEW_VERSION}" ]; then
+        # It can be on the releases page while only beta devices get it
+        problem "this is pp-migrate.sh of Power Pilot OS ${NEW_VERSION}, but Power Pilot offers ${offered} now. Use pp-migrate.sh of release ${offered}."
+    fi
 
     core_image=$(field .images.core | sed "s/{machine}/${SUPERVISOR_MACHINE}/")
     if [ -n "$core" ] && [ -n "$latest" ]; then

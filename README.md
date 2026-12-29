@@ -129,7 +129,7 @@ If it can't get a newer Supervisor, the device starts with the old one, still as
 
 ### When the Supervisor does not start
 
-Home Assistant OS tries five times, about a minute in all, and then waits for somebody to restart the device. Ours tries again every six hours, with the service `power-pilot-retry`. So when we take back a bad Supervisor, devices repair themselves. Core keeps running in the meantime.
+Home Assistant OS tries five times, about a minute in all, and then waits for somebody to restart the device. Ours tries again every six hours, with the service `power-pilot-retry`. So when we take back a bad Supervisor and delete its image, devices repair themselves. Core keeps running in the meantime.
 
 ## Build on your own computer
 

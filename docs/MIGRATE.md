@@ -30,11 +30,12 @@ An SSH *app* is not enough, that is only a part of the system.
 
 ## 3. Check, then install
 
-Replace `19.0` with the last version on the [releases page](https://github.com/PowerLabs-be/power-pilot-operating-system/releases).
+The first two lines look up which version Power Pilot offers now. A newer one on the releases page is still being tried.
 
 ```sh
 cd /mnt/data
-curl -fLO https://github.com/PowerLabs-be/power-pilot-operating-system/releases/download/19.0/pp-migrate.sh
+version=$(curl -fsSL https://raw.githubusercontent.com/PowerLabs-be/power-pilot-version/master/stable.json | jq -r '.hassos[]' | head -n 1)
+curl -fLO "https://github.com/PowerLabs-be/power-pilot-operating-system/releases/download/${version}/pp-migrate.sh"
 sh pp-migrate.sh --check
 ```
 
