@@ -129,6 +129,7 @@ jobs:
       - name: Check the settings and patches of every board
         run: |
           tests/test_cli.sh os
+          tests/test_names.sh os
           PP_SIGNING=$(mktemp -d) scripts/builder.sh os /pp/tests/test_config.sh
 
       - name: Try to add a fix
@@ -190,6 +191,8 @@ jobs:
         with:
           path: /mnt/cache/cc
           key: cc-${{ matrix.board.id }}-
+          # A board without its own cache: the tools of the build are the same
+          restore-keys: cc-
 
       - name: Make the build container
         run: docker build -t pp-haos-builder os
@@ -234,8 +237,9 @@ jobs:
         if: github.ref == 'refs/heads/power-pilot'
         run: find /mnt/cache/cc -type f -not -anewer /mnt/output/Makefile -delete
 
+      # Also after an error at the end of a build, or the next try takes hours again
       - name: Save the compiler cache
-        if: github.ref == 'refs/heads/power-pilot'
+        if: github.ref == 'refs/heads/power-pilot' && !cancelled()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /mnt/cache/cc

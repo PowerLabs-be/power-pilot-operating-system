@@ -84,9 +84,9 @@ done
 
 grep -qF "Welcome to the Power Pilot command line interface." "${T}/usr/libexec/ha" || fail "the CLI still has the old banner"
 grep -qxF "$(setting BR2_TARGET_GENERIC_ISSUE)" "${T}/etc/issue" || fail "/etc/issue is not ours"
-if grep -HnE 'Home Assistant|home-assistant\.io' "${OS_RELEASE}" "${T}/etc/issue" "${T}/usr/sbin/haos-cli" "${T}/usr/bin/ha"; then
-    fail "the lines above still carry the old name"
-fi
+"${BR2_EXTERNAL_POWERPILOT_PATH}/scripts/old-name.sh" "${BOARD_NAME}" \
+    "${OS_RELEASE}" "${T}/etc/issue" "${T}/usr/sbin/haos-cli" "${T}/usr/bin/ha" \
+    || fail "the lines above still carry the old name"
 grep -q "Power Pilot OS" "${T}/etc/motd" || fail "/etc/motd is not ours"
 
 echo "Power Pilot post-build: all checks passed"
