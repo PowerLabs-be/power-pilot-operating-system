@@ -47,7 +47,25 @@ ha host reboot
 
 - **It does not start at all.** The start program tries the new system three times and then takes the old one. It does not always restart by itself, so turn the power off and on, up to three times, and give it five minutes each time. A Raspberry Pi 5 needs one time.
 - **It starts, but the web page does not come.** Give it ten minutes, then use `ha os boot-slot other`. A keyboard and screen show what is wrong.
-- **Nothing helps.** Write the official image to the device and restore your backup.
+- **Nothing helps.** Write the official image to the device and restore your backup. The one from before the migration always works, a newer one of Power Pilot [mostly](#a-backup-of-power-pilot-on-home-assistant).
+
+## A backup of Power Pilot on Home Assistant
+
+This is also the way to another device. Make and download the backup [as you did for the migration](MIGRATE.md#1-make-a-backup-and-take-it-off-the-device). Start the new Home Assistant OS, choose "Upload backup" on its welcome page and tick everything, also "Apps". Users, history, automations and apps come back, with the Core of Home Assistant.
+
+**"Backup was made on supervisor version ..., can't restore on ... Must update supervisor first."** Power Pilot can have a newer Supervisor than Home Assistant. Nothing was changed. Wait until Home Assistant has that version too: it installs it by itself. Can't you wait? Then change the number in the file. Do this on a Mac or Linux computer, with the version that Home Assistant names after "can't restore on" in place of 2026.12.4:
+
+```sh
+perl -pe 's/("supervisor_version": *")([^"]*)"/$1 . "2026.12.4\"" . " " x (length($2) - 9)/e' backup.tar > backup-ha.tar
+```
+
+9 is the number of characters in `2026.12.4`. Upload the new file. Don't unpack the backup and pack it again: a locked one then no longer accepts its key.
+
+What still reminds you of Power Pilot:
+
+- Voice assistants keep the name that they have, such as "Power Pilot 1".
+- Repairs can show a notice with a technical name, such as `power_pilot: backup_moved_to_device`. Open it and press "Submit", then it is gone.
+- Were you logged in to Home Assistant Cloud before the migration? Home Assistant finds that login again. Choose its speech engine again in your voice assistants, and its location in the settings of your backups.
 
 ## What the migration left behind
 

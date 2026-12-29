@@ -15,9 +15,9 @@ If one of these does not fit, use [backup and restore](#the-other-way-backup-and
 
 ## 1. Make a backup and take it off the device
 
-1. Settings, System, Backups, "Backup now", manual backup. Include everything: settings, history, media and all apps.
-2. Download it to your computer.
-3. Save the encryption key too: Backups, settings, "Download emergency kit". Without it the backup can't be opened.
+1. Settings, System, Backups, "Backup now", manual backup. Switch everything on: history, media, the share folder and all apps. Media and the share folder are off at first.
+2. Open that backup and download it to your computer: the menu at the top right, "Download". Keep the file in a safe place. Home Assistant takes the lock off while you download it, and your passwords are in it.
+3. Save the encryption key too: Backups, "Download emergency kit". A copy that you don't download this way, such as one on a network drive, stays locked and can't be opened without it.
 
 On a virtual machine: make a snapshot as well.
 
@@ -65,11 +65,21 @@ Something wrong? [Go back to Home Assistant OS](WAY-BACK.md), your data stays.
 
 ## The other way: backup and restore
 
-For a new device, a device that is not in the list, or when you like to start clean:
+For a new device, a device that is not in the list, or when you like to start clean. It keeps the same things: integrations, automations, history, users and apps.
 
-1. Update Home Assistant to the Core version that Power Pilot offers. This matters: a backup of a newer Core does not work on an older one.
-2. Make and download a backup as in step 1.
-3. Write the Power Pilot OS image to the device and start it.
-4. On the welcome page choose to restore from a backup, and give the encryption key.
+1. Look at your version of Core in Settings, About. It must not be newer than the version behind `homeassistant` in [our version file](https://raw.githubusercontent.com/PowerLabs-be/power-pilot-version/master/stable.json). An older one is fine, your home then gets ours. Is yours newer? Wait until Power Pilot has it too, usually some days.
+2. Make a backup and download it, as in [step 1](#1-make-a-backup-and-take-it-off-the-device).
+3. Switch the old device off. Both have the same name on your network, and only one can control your home.
+4. Write the Power Pilot OS image to the device and start it, with a network cable. Open `http://homeassistant.local`. It first downloads the newest version, which can take 20 minutes.
+5. On the welcome page choose "Upload backup". It speaks of a Power Pilot backup, but one of Home Assistant works the same.
+6. **Tick everything, also "Apps".** At first only the settings and the history are ticked. It asks for the encryption key only when the file is locked.
+7. After some minutes you see the login page. Log in with the name and password of your old home.
 
-Network settings, host name and SSH keys are not in a backup.
+Good to know:
+
+- Did your old address end in `:8123`? It still does: `http://homeassistant.local:8123`. The page goes there by itself. Does it keep saying that it is busy, for more than 15 minutes? Then open that address yourself, most likely your home is ready.
+- "This backup was made with version ..." or "Must update supervisor first": the backup is newer than Power Pilot. Nothing was changed. Wait for our next version and try again.
+- Under Settings, System, Repairs you can find a notice about Power Pilot, for example when you used Home Assistant Cloud.
+- Network settings, the host name and SSH keys are not in a backup.
+
+Do you already use Power Pilot? You can restore the same backup there: Settings, System, Backups, menu at the top right, "Upload backup". Then open it, tick everything and press "Restore". It replaces what is on the device, also the users.
