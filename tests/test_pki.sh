@@ -22,6 +22,10 @@ subject() { openssl x509 -in "$1" -noout -subject | sed 's/ *= */=/g'; }
 
 openssl version
 "$pki" root "$t/pki" > "$t/log" 2>&1 || die "root"
+if PP_ROOT_PASSPHRASE="a typing mistake" "$pki" release "$t/pki" > "$t/log" 2>&1; then die "wrong passphrase (accepted)"; fi
+[ "$(ls "$t/pki")" = "root.key
+root.pem" ] || die "a wrong passphrase leaves files behind"
+ok "after a wrong passphrase you can try again"
 "$pki" release "$t/pki" > "$t/log" 2>&1 || die "release"
 cert=$(ls "$t"/pki/release-*.pem) key=$(ls "$t"/pki/release-*.key) root="$t/pki/root.pem"
 grep -q "Test signature accepted" "$t/log" || die "no test signature"

@@ -134,9 +134,12 @@ EOF
         name="release-$(date +%Y-%m-%d)"
         [ ! -e "${dir}/${name}.key" ] || fail "${dir}/${name}.key exists already"
         echo "openssl now asks for the passphrase of the root key."
-        make_signer "${dir}/${name}.key" "${dir}/${name}.pem" "Power Pilot OS ${name}" \
+        # Finished first: after a typing mistake nothing is left that stops the next try
+        make_signer "${tmp}/release.key" "${tmp}/release.pem" "Power Pilot OS ${name}" \
             "${dir}/root.key" "${dir}/root.pem" "${RELEASE_DAYS}"
-        check "${dir}/${name}.pem" "${dir}/${name}.key" "${dir}/root.pem"
+        check "${tmp}/release.pem" "${tmp}/release.key" "${dir}/root.pem"
+        mv "${tmp}/release.key" "${dir}/${name}.key"
+        mv "${tmp}/release.pem" "${dir}/${name}.pem"
         cat << EOF
 
 Made: ${dir}/${name}.key  SECRET, only for GitHub
