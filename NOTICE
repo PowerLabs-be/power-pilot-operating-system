@@ -1,7 +1,7 @@
 Power Pilot OS
 Copyright 2026 Power Labs
 
-Based on Home Assistant Operating System 19.0.rc1 by The Home Assistant Authors
+Based on Home Assistant Operating System 19.0 by The Home Assistant Authors
 (https://github.com/home-assistant/operating-system), licensed under the Apache
 License 2.0, see LICENSE. The exact version of each build is in upstream.env.
 
