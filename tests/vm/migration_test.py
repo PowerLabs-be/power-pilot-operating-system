@@ -596,6 +596,8 @@ def main():
                 check("new history is recorded", "6" in core.history(since))
 
         def same_home():
+            name = guest.ha("host info")["hostname"]
+            check("the address is the same", name == "homeassistant", name)
             wait_for("login of the old user", lambda: core.login() or True, 300)
             wait_for("integrations", lambda: entries.items() <= core.entries().items(), 120)
             check("user and integrations are the same", True)
