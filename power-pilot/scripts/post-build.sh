@@ -84,6 +84,12 @@ done
 
 grep -qF "Welcome to the Power Pilot command line interface." "${T}/usr/libexec/ha" || fail "the CLI still has the old banner"
 grep -qxF "$(setting BR2_TARGET_GENERIC_ISSUE)" "${T}/etc/issue" || fail "/etc/issue is not ours"
+hostname=$(setting BR2_TARGET_GENERIC_HOSTNAME)
+grep -qxF "${hostname}" "${T}/etc/hostname" || fail "/etc/hostname is not ${hostname}"
+grep -qE "^127\.0\.1\.1[[:space:]]+${hostname}\$" "${T}/etc/hosts" || fail "/etc/hosts does not have ${hostname}"
+# Only then does a device that moved keep its address
+grep -qF "if [ ! -f /mnt/overlay/etc/hostname ]; then" "${T}/usr/libexec/haos-overlay" \
+    || fail "haos-overlay changed, does a device that moved still keep its own name?"
 "${BR2_EXTERNAL_POWERPILOT_PATH}/scripts/old-name.sh" "${BOARD_NAME}" \
     "${OS_RELEASE}" "${T}/etc/issue" "${T}/usr/sbin/haos-cli" "${T}/usr/bin/ha" \
     || fail "the lines above still carry the old name"

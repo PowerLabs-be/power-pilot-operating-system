@@ -69,15 +69,16 @@ For a new device, a device that is not in the list, or when you like to start cl
 
 1. Look at your version of Core in Settings, About. It must not be newer than the version behind `homeassistant` in [our version file](https://raw.githubusercontent.com/PowerLabs-be/power-pilot-version/master/stable.json). An older one is fine, your home then gets ours. Is yours newer? Wait until Power Pilot has it too, usually some days.
 2. Make a backup and download it, as in [step 1](#1-make-a-backup-and-take-it-off-the-device).
-3. Switch the old device off. Both have the same name on your network, and only one can control your home.
-4. Write the Power Pilot OS image to the device and start it, with a network cable. Open `http://homeassistant.local`. It first downloads the newest version, which can take 20 minutes.
+3. Switch the old device off. Only one can control your home.
+4. Write the Power Pilot OS image to the device and start it, with a network cable. Open `http://powerpilot.local`. It first downloads the newest version, which can take 20 minutes.
 5. On the welcome page choose "Upload backup". It speaks of a Power Pilot backup, but one of Home Assistant works the same.
 6. **Tick everything, also "Apps".** At first only the settings and the history are ticked. It asks for the encryption key only when the file is locked.
 7. After some minutes you see the login page. Log in with the name and password of your old home.
 
 Good to know:
 
-- Did your old address end in `:8123`? It still does: `http://homeassistant.local:8123`. The page goes there by itself. Does it keep saying that it is busy, for more than 15 minutes? Then open that address yourself, most likely your home is ready.
+- A new device has the address `http://powerpilot.local`. Change your bookmarks, and the address in the apps on phones and tablets. Or give it the old name back: Settings, System, Network, "Hostname", `homeassistant`.
+- Did your old address end in `:8123`? It still does: `http://powerpilot.local:8123`. The page goes there by itself. Does it keep saying that it is busy, for more than 15 minutes? Then open that address yourself, most likely your home is ready.
 - "This backup was made with version ..." or "Must update supervisor first": the backup is newer than Power Pilot. Nothing was changed. Wait for our next version and try again.
 - Under Settings, System, Repairs you can find a notice about Power Pilot, for example when you used Home Assistant Cloud.
 - Network settings, the host name and SSH keys are not in a backup.

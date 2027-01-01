@@ -130,7 +130,7 @@ It changes nothing until all of them fit. A patch in `power-pilot/patches/` that
 
 - `ID=haos` and the file names `haos_*.raucb`. The Supervisor and the update check of the device ask for exactly these.
 - The Supervisor. `SUPERVISOR_VERSION_URL` makes it read our version file. That file names the official image, or the one of `power-pilot-supervisor` when we need a fix in it. Devices follow a change in both directions, without a new OS.
-- The hostname `homeassistant`, so existing links keep working.
+- The hostname `homeassistant` on a device that came from Home Assistant OS, so existing links keep working. Only a new installation is `powerpilot`, and its address `http://powerpilot.local`.
 
 ### What `power-pilot-adopt` does
 
