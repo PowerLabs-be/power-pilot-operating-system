@@ -12,14 +12,23 @@ Power Pilot is based on the open source project Home Assistant. It is not affili
 
 ## Follow a new Home Assistant OS
 
-The workflow Upstream looks every week, tries the new version and opens an issue with the result.
+The workflow Upstream looks every Monday, tries the new version and opens an issue with the result. It also names release candidates, with `rc` in the number. You can skip those and wait for the final version.
 
-```sh
-scripts/bump-upstream.sh 19.0        # says if our fixes fit, writes the tag and its commit
-tests/run.sh                         # about a minute, needs Docker
-```
+1. Did the [daily update](https://github.com/PowerLabs-be/power-pilot-version#the-daily-update) prepare a newer Supervisor? Merge that first, because the build takes the Supervisor from there.
+2. On your computer, with 19.1 as the example:
 
-Commit, open a pull request, and wait for it to turn green: the build then ran for real, and a virtual machine moved from Home Assistant OS to the result and back. If upstream changed something we depend on, a step fails and names it.
+   ```sh
+   git switch power-pilot && git pull
+   git switch -c os-19.1
+   scripts/bump-upstream.sh 19.1        # says if our fixes fit, writes the tag and its commit
+   tests/run.sh                         # about a minute, needs Docker
+   git commit -am "Build on Home Assistant OS 19.1"
+   git push -u origin os-19.1
+   ```
+
+3. Open the pull request with this address: `https://github.com/PowerLabs-be/power-pilot-operating-system/compare/power-pilot...os-19.1?expand=1`. The button on GitHub, and `gh pr create`, can choose the repository of Home Assistant instead of ours.
+4. Wait for it to turn green, about 1.5 hours: the build then ran for real, and a virtual machine moved from Home Assistant OS to the result and back. If upstream changed something we depend on, a step fails and names it.
+5. Merge, then [release](#release).
 
 ## Release
 
@@ -32,8 +41,10 @@ Then every time:
 
 1. The Core and Supervisor images named in [the version file](https://github.com/PowerLabs-be/power-pilot-version) exist. The build takes the Supervisor and the first-boot page from there.
 2. In GitHub: Actions, Build, Run workflow on `power-pilot`, tick "release". Or push a tag that is equal to the version.
-3. Every board is built and the migration is tested. Then GitHub asks you to approve the last job, which signs and publishes.
-4. Put the new OS version in the version file. Only then do devices see it.
+3. Every board is built and the migration is tested. That takes 3 to 5 hours. Then open the run, click "Review deployments", tick `release` and approve. The last job signs and publishes, in a few minutes.
+4. Put the new OS version in the version file, [its README says how](https://github.com/PowerLabs-be/power-pilot-version#release-a-version). Only then do devices see it.
+
+After installing, a device asks for a restart under Repairs. The new version runs after that.
 
 Is a version bad? Withdraw it in the version file, its README says how. `pp-migrate.sh` then refuses it too.
 
